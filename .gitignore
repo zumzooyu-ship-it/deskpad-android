@@ -1,0 +1,32 @@
+# Signing keys, SDK stubs & local secrets
+toolchain/
+*.keystore
+*.jks
+*.pass
+*.zip
+*.bak
+*.dex
+*.ap_
+
+# Dependencies & Build
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+dist/
+build/
+.gradle/
+*.class
+*.apk
+*.aab
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.tmp
+*.log
