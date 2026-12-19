@@ -30,7 +30,16 @@ Pure native Android Java Views app (`com.deskpad.offline`) built with zero WebVi
   - `SlideToConfirmView.java` — Haptic drag-to-confirm safety slider
   - `ZoomImageView.java` — Pinch-to-zoom, double-tap, pan & rotate lightbox view
   - `PinLockView.java` — Custom 4-digit keypad (`UNLOCK` / `VERIFY_CURRENT` / `SET_NEW` / `CONFIRM_NEW`)
-  - `MainActivity.java` — Complete navigation, lifecycle auto-lock (ignoring camera/share intents), `FLAG_SECURE`, edge-to-edge insets, SAF & Quick Share/LocalSend handoff
+  - `HeaderAndFilters.java` — Per-tab header, hero summary card (Parties only), search, sort, filter chips & A–Z strip
+  - `PartyDetailSheet.java` — Party Detail bottom sheet & Rename/Merge modal
+  - `ChallanFormSheet.java` — Add/Edit Challan sheet, autocomplete, photo capture/Doc Mode, Void entry
+  - `PaymentSheets.java` — FIFO Receive Payment / Part Pay (25%/50%/Full presets) & Single-Bill Slide-to-Settle
+  - `PaperQueueSheet.java` — Serial-sorted Paper Tear-Off Checklist bottom sheet
+  - `PhotoLightbox.java` — Full-screen pinch-zoom, double-tap, rotate lightbox with safe-area insets
+  - `SyncController.java` — Export (Share Sheet / SAF), Import (50 MB guard), Smart Merge / Replace All
+  - `MainActivity.java` — Thin lifecycle, insets, navigation, lock chrome & toast coordinator
+
+See [FILES.md](FILES.md) for direct plain-text `raw.githubusercontent.com` URLs of every source file (compact, ≤ 42 KB each).
 
 ## Build & Test
 ```bash
