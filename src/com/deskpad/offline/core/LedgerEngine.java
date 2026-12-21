@@ -455,6 +455,13 @@ public final class LedgerEngine {
             if (e != null && e.bill != null && billId.equals(e.bill.id)) {
                 String photo = e.bill.photoFile;
                 state.bin.remove(i);
+                if (e.paperQueueId != null && !e.paperQueueId.isEmpty() && state.paperQueue != null) {
+                    for (int j = state.paperQueue.size() - 1; j >= 0; j--) {
+                        if (e.paperQueueId.equals(state.paperQueue.get(j).id)) {
+                            state.paperQueue.remove(j);
+                        }
+                    }
+                }
                 return photo;
             }
         }

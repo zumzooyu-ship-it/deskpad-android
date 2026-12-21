@@ -137,14 +137,15 @@ final class PhotoLightbox {
         });
 
         LinearLayout.LayoutParams g = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        g.leftMargin = Theme.dp(activity, 4);
-        g.rightMargin = Theme.dp(activity, 4);
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        g.leftMargin = Theme.dp(activity, 3);
+        g.rightMargin = Theme.dp(activity, 3);
         bot.addView(zOut, g);
         bot.addView(zReset, g);
         bot.addView(zIn, g);
         bot.addView(rot, g);
-        botWrap.addView(bot);
+        botWrap.addView(bot, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(botWrap);
 
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -204,12 +205,15 @@ final class PhotoLightbox {
         } catch (Throwable ignored) {}
     }
 
-    private static TextView makeBtn(Activity activity, String label) {
-        TextView b = Theme.makeText(activity, label, 12.2f, Color.WHITE, true);
+    private static FitTextView makeBtn(Activity activity, String label) {
+        FitTextView b = new FitTextView(activity, 12.2f, 9.2f);
+        b.setText(label);
+        b.setTextColor(Color.WHITE);
+        b.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
         b.setGravity(Gravity.CENTER);
         b.setMinHeight(Theme.dp(activity, 38));
-        b.setPadding(Theme.dp(activity, 11), Theme.dp(activity, 8),
-                Theme.dp(activity, 11), Theme.dp(activity, 8));
+        b.setPadding(Theme.dp(activity, 8), Theme.dp(activity, 8),
+                Theme.dp(activity, 8), Theme.dp(activity, 8));
         b.setBackground(Theme.ripple(
                 activity,
                 Color.parseColor("#24FFFFFF"),

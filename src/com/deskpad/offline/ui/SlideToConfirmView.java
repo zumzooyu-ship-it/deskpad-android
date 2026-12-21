@@ -8,6 +8,8 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
@@ -138,20 +140,46 @@ public final class SlideToConfirmView extends View {
 
         c.drawRoundRect(trackRect, radius, radius, borderPaint);
 
-        // Label
+        // Auto-fit label inside safe non-overlapping bounds so long ₹ strings never clip!
+        String label = (!sliderEnabled || !crossedThreshold) ? idleLabel : readyLabel;
+        float marginSide = Theme.dp(getContext(), 12);
+        float safeLeft;
+        float safeRight;
+        if (sliderEnabled && crossedThreshold) {
+            safeLeft = marginSide;
+            safeRight = Math.max(safeLeft + Theme.dp(getContext(), 40), thumbLeft - Theme.dp(getContext(), 8));
+        } else {
+            safeLeft = padPx + thumbSizePx + Theme.dp(getContext(), 8);
+            safeRight = w - marginSide;
+        }
+        float availW = Math.max(Theme.dp(getContext(), 40), safeRight - safeLeft);
+        float maxPx = Theme.dp(getContext(), 13.5f);
+        float minPx = Theme.dp(getContext(), 10.0f);
+        float stepPx = Theme.dp(getContext(), 0.5f);
+        float chosenPx = maxPx;
+        textPaint.setTextSize(chosenPx);
+        while (chosenPx > minPx && textPaint.measureText(label) > availW) {
+            chosenPx = Math.max(minPx, chosenPx - stepPx);
+            textPaint.setTextSize(chosenPx);
+        }
+        String drawLabel = label;
+        if (textPaint.measureText(drawLabel) > availW) {
+            drawLabel = TextUtils.ellipsize(drawLabel, new TextPaint(textPaint), availW, TextUtils.TruncateAt.END).toString();
+        }
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float textY = (h - fm.ascent - fm.descent) / 2f;
+        float textCenterX = (safeLeft + safeRight) / 2f;
         if (!sliderEnabled) {
             textPaint.setColor(Theme.TEXT_LIGHT);
-            c.drawText(idleLabel, w / 2f + Theme.dp(getContext(), 12), textY, textPaint);
+            c.drawText(drawLabel, textCenterX, textY, textPaint);
         } else if (crossedThreshold) {
             textPaint.setColor(Theme.PRIMARY);
-            c.drawText(readyLabel, w / 2f - Theme.dp(getContext(), 14), textY, textPaint);
+            c.drawText(drawLabel, textCenterX, textY, textPaint);
         } else {
             textPaint.setColor(Theme.CASH);
             int alpha = Math.max(40, (int) (255 * (1f - progress * 0.7f)));
             textPaint.setAlpha(alpha);
-            c.drawText(idleLabel, w / 2f + Theme.dp(getContext(), 18), textY, textPaint);
+            c.drawText(drawLabel, textCenterX, textY, textPaint);
             textPaint.setAlpha(255);
         }
 

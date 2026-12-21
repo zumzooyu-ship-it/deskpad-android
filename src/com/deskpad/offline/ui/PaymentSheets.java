@@ -268,10 +268,10 @@ final class PaymentSheets {
         body.setPadding(Theme.dp(activity, 18), Theme.dp(activity, 14),
                 Theme.dp(activity, 18), Theme.dp(activity, 24));
 
-        final TextView segCash = Theme.makeButton(activity, "Cash " + FormatUtils.formatINR(cashPendingTotal),
-                Theme.CASH, Color.WHITE, Color.TRANSPARENT, 38, 9);
-        final TextView segGst = Theme.makeButton(activity, "GST " + FormatUtils.formatINR(gstPendingTotal),
-                Color.TRANSPARENT, Theme.TEXT_MUTED, Color.TRANSPARENT, 38, 9);
+        final FitTextView segCash = makeFitSegmentBtn(activity, "Cash " + FormatUtils.formatINR(cashPendingTotal),
+                Theme.CASH, Color.WHITE);
+        final FitTextView segGst = makeFitSegmentBtn(activity, "GST " + FormatUtils.formatINR(gstPendingTotal),
+                Color.TRANSPARENT, Theme.TEXT_MUTED);
         Theme.applyTabular(segCash);
         Theme.applyTabular(segGst);
 
@@ -386,11 +386,16 @@ final class PaymentSheets {
                 TextView l = Theme.makeText(activity,
                         "#" + line.bill.challanNo + " (" + FormatUtils.formatINR(line.beforeRemaining) + ")",
                         12.8f, Theme.TEXT, false);
+                l.setSingleLine(true);
+                l.setEllipsize(TextUtils.TruncateAt.END);
                 Theme.applyTabular(l);
-                row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lLp.rightMargin = Theme.dp(activity, 10);
+                row.addView(l, lLp);
                 TextView r = Theme.makeText(activity,
                         line.willClear ? "Cleared & Wiped" : "Bal " + FormatUtils.formatINR(line.afterRemaining),
                         12.8f, line.willClear ? Theme.CASH : Theme.WARN_TEXT, true);
+                r.setSingleLine(true);
                 Theme.applyTabular(r);
                 row.addView(r);
                 previewBox.addView(row);
@@ -454,19 +459,38 @@ final class PaymentSheets {
         return l;
     }
 
+    private static FitTextView makeFitSegmentBtn(Activity activity, String label, int bg, int fg) {
+        FitTextView b = new FitTextView(activity, 13.2f, 9.5f);
+        b.setText(label);
+        b.setTextColor(fg);
+        b.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(Theme.dp(activity, 38));
+        b.setPadding(Theme.dp(activity, 8), Theme.dp(activity, 6), Theme.dp(activity, 8), Theme.dp(activity, 6));
+        b.setBackground(Theme.roundRect(activity, bg, Color.TRANSPARENT, 0, 9));
+        b.setClickable(true);
+        b.setFocusable(true);
+        return b;
+    }
+
     private static LinearLayout makeKeyValueRow(
             Activity activity, String key, String value, int valColor, boolean big) {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, Theme.dp(activity, 3.5f), 0, Theme.dp(activity, 3.5f));
-        row.addView(Theme.makeText(activity, key, 13f, Theme.TEXT_MUTED, false),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView kTv = Theme.makeText(activity, key, 13f, Theme.TEXT_MUTED, false);
+        kTv.setSingleLine(true);
+        LinearLayout.LayoutParams kLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        kLp.rightMargin = Theme.dp(activity, 12);
+        row.addView(kTv, kLp);
         TextView v = Theme.makeText(activity, value, big ? 16.5f : 13.5f, valColor, true);
         Theme.applyTabular(v);
-        v.setSingleLine(true);
+        v.setGravity(Gravity.END);
+        v.setMaxLines(2);
         v.setEllipsize(TextUtils.TruncateAt.END);
-        row.addView(v);
+        row.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return row;
     }
 }

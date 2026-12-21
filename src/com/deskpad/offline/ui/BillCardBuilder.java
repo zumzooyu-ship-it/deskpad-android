@@ -111,11 +111,12 @@ public final class BillCardBuilder {
         nlp.rightMargin = Theme.dp(ctx, 10);
         r1.addView(name, nlp);
 
-        FitTextView amt = new FitTextView(ctx, 16.5f, 12.5f);
+        FitTextView amt = new FitTextView(ctx, 16.5f, 11.0f);
         amt.setText(FormatUtils.formatINR(p.total));
         amt.setTextColor(Theme.TEXT);
         amt.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
         amt.setGravity(Gravity.END);
+        amt.setMaxWidth(Math.round(ctx.getResources().getDisplayMetrics().widthPixels * 0.42f));
         Theme.applyTabular(amt);
         r1.addView(amt, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -249,25 +250,34 @@ public final class BillCardBuilder {
         amtCol.setGravity(Gravity.END);
         amtCol.setPadding(Theme.dp(ctx, 8), 0, 0, 0);
 
-        FitTextView remTv = new FitTextView(ctx, 16.8f, 12.5f);
+        int maxAmtW = Math.round(ctx.getResources().getDisplayMetrics().widthPixels * 0.38f);
+        FitTextView remTv = new FitTextView(ctx, 16.8f, 11.0f);
         remTv.setText(FormatUtils.formatINR(b.remaining()));
         remTv.setTextColor(Theme.TEXT);
         remTv.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
         remTv.setGravity(Gravity.END);
+        remTv.setMaxWidth(maxAmtW);
         Theme.applyTabular(remTv);
         amtCol.addView(remTv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         if (b.paid > 0.004) {
-            TextView origTv = Theme.makeText(ctx, FormatUtils.formatINR(b.amount), 11.2f, Theme.TEXT_MUTED, false);
+            FitTextView origTv = new FitTextView(ctx, 11.2f, 9.0f);
+            origTv.setText(FormatUtils.formatINR(b.amount));
+            origTv.setTextColor(Theme.TEXT_MUTED);
+            origTv.setGravity(Gravity.END);
+            origTv.setMaxWidth(maxAmtW);
             Theme.applyTabular(origTv);
             origTv.setPaintFlags(origTv.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-            origTv.setSingleLine(true);
             amtCol.addView(origTv);
 
-            TextView paidTv = Theme.makeText(ctx, "Paid " + FormatUtils.formatINR(b.paid), 11f, Theme.WARN_TEXT, true);
+            FitTextView paidTv = new FitTextView(ctx, 11f, 8.8f);
+            paidTv.setText("Paid " + FormatUtils.formatINR(b.paid));
+            paidTv.setTextColor(Theme.WARN_TEXT);
+            paidTv.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
+            paidTv.setGravity(Gravity.END);
+            paidTv.setMaxWidth(maxAmtW);
             Theme.applyTabular(paidTv);
-            paidTv.setSingleLine(true);
             amtCol.addView(paidTv);
         }
         top.addView(amtCol);

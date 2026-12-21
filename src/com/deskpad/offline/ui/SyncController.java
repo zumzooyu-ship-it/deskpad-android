@@ -235,7 +235,7 @@ final class SyncController {
             host.saveStateAsync();
             host.gcPhotosAsync();
             host.resetFiltersAfterImport();
-            d.dismiss();
+            Sheets.safeDismiss(d);
             host.renderAll();
             Theme.hapticSuccess(activity);
             host.showToast("Merged: +" + stats.added + " new, "
@@ -249,7 +249,7 @@ final class SyncController {
                 Theme.PRIMARY, Color.WHITE, Color.TRANSPARENT, 44, 12);
         repBtn.setOnClickListener(v -> {
             committed[0] = true;
-            d.dismiss();
+            Sheets.safeDismiss(d);
             if (!state.isDemo && !state.bills.isEmpty()) {
                 Sheets.showConfirmModal(
                         activity, state.flagSecure,

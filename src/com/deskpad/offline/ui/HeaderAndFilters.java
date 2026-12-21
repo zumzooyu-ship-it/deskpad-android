@@ -487,14 +487,14 @@ final class HeaderAndFilters {
         ilp.rightMargin = Theme.dp(activity, 6);
         pill.addView(ic, ilp);
 
-        FitTextView tv = new FitTextView(activity, 12.2f, 9.4f);
+        FitTextView tv = new FitTextView(activity, 12.2f, 9.0f);
         tv.setText("Cash • ₹0");
         tv.setTextColor(Color.WHITE);
         tv.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
-        tv.setGravity(Gravity.CENTER_VERTICAL);
+        tv.setGravity(Gravity.CENTER);
         Theme.applyTabular(tv);
         pill.addView(tv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return pill;
     }
 

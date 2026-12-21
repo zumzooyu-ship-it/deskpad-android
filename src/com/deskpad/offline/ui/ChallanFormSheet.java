@@ -15,6 +15,7 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -125,7 +126,7 @@ final class ChallanFormSheet {
 
         LinearLayout cityCol = new LinearLayout(activity);
         cityCol.setOrientation(LinearLayout.VERTICAL);
-        cityCol.addView(Sheets.makeFieldLabel(activity, "City / Town *"));
+        cityCol.addView(Sheets.makeFieldLabel(activity, "City / Town"));
         final EditText inCity = Sheets.makeInput(activity, "e.g., Panvel",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         inCity.setImeOptions(EditorInfo.IME_ACTION_NEXT);
@@ -300,11 +301,11 @@ final class ChallanFormSheet {
         });
         checkDup.run();
 
-        // Keyboard Next flow
-        inParty.setOnEditorActionListener((v, actionId, ev) -> { inCity.requestFocus(); return true; });
-        inCity.setOnEditorActionListener((v, actionId, ev) -> { inNo.requestFocus(); return true; });
-        inNo.setOnEditorActionListener((v, actionId, ev) -> { inAmt.requestFocus(); return true; });
-        inAmt.setOnEditorActionListener((v, actionId, ev) -> { inNote.requestFocus(); return true; });
+        // Keyboard Next flow (guarded against duplicate key-up events)
+        inParty.setOnEditorActionListener((v, actionId, ev) -> isNextAction(actionId, ev) && focusField(inCity));
+        inCity.setOnEditorActionListener((v, actionId, ev) -> isNextAction(actionId, ev) && focusField(inNo));
+        inNo.setOnEditorActionListener((v, actionId, ev) -> isNextAction(actionId, ev) && focusField(inAmt));
+        inAmt.setOnEditorActionListener((v, actionId, ev) -> isNextAction(actionId, ev) && focusField(inNote));
 
         // Save buttons
         LinearLayout saveRow = new LinearLayout(activity);
@@ -609,7 +610,7 @@ final class ChallanFormSheet {
         host.saveStateAsync();
         Theme.hapticSuccess(activity);
         host.renderAll();
-        dialog.dismiss();
+        Sheets.safeDismiss(dialog);
         host.showToast((editing != null ? "Updated Challan #" : "Saved Challan #")
                 + challanNo + " (" + FormatUtils.formatINR(amount) + ")", null);
 
@@ -771,6 +772,17 @@ final class ChallanFormSheet {
                 cal.get(Calendar.DAY_OF_MONTH)
         );
         Sheets.safeShow(activity, dp);
+    }
+
+    private static boolean isNextAction(int actionId, KeyEvent ev) {
+        return actionId == EditorInfo.IME_ACTION_NEXT
+                || actionId == EditorInfo.IME_ACTION_DONE
+                || (ev != null && ev.getAction() == KeyEvent.ACTION_DOWN && ev.getKeyCode() == KeyEvent.KEYCODE_ENTER);
+    }
+
+    private static boolean focusField(EditText target) {
+        target.requestFocus();
+        return true;
     }
 
     private interface DatePicked { void onPicked(String iso); }

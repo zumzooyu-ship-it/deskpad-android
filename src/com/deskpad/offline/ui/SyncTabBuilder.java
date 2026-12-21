@@ -405,7 +405,7 @@ public final class SyncTabBuilder {
         // 8. Offline Guarantee footer
         TextView footer = Theme.makeText(
                 ctx,
-                "DeskPad v2.4 • OS-Enforced Offline (Zero Internet Permission)\nNo cloud • No logins • No customer messages",
+                "DeskPad v2.5 • OS-Enforced Offline (Zero Internet Permission)\nNo cloud • No logins • No customer messages",
                 11.2f, Theme.TEXT_LIGHT, false
         );
         footer.setGravity(Gravity.CENTER);

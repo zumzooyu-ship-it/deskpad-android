@@ -452,7 +452,7 @@ public final class Sheets {
         final boolean[] confirmed = {false};
 
         root.addView(makeHeader(ctx, title, null, v -> {
-            if (holder[0] != null) holder[0].dismiss();
+            safeDismiss(holder[0]);
         }, null));
 
         LinearLayout body = new LinearLayout(ctx);
@@ -471,7 +471,7 @@ public final class Sheets {
 
         TextView cancelBtn = Theme.makeButton(ctx, "Cancel", Theme.SURFACE_2, Theme.TEXT, Theme.BORDER_STRONG, 44, 12);
         cancelBtn.setOnClickListener(v -> {
-            if (holder[0] != null) holder[0].dismiss();
+            safeDismiss(holder[0]);
         });
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         clp.rightMargin = Theme.dp(ctx, 10);
@@ -480,7 +480,7 @@ public final class Sheets {
         TextView okBtn = Theme.makeButton(ctx, confirmLabel, confirmBgColor, Color.WHITE, Color.TRANSPARENT, 44, 12);
         okBtn.setOnClickListener(v -> {
             confirmed[0] = true;
-            if (holder[0] != null) holder[0].dismiss();
+            safeDismiss(holder[0]);
             if (onConfirm != null) onConfirm.run();
         });
         btns.addView(okBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));

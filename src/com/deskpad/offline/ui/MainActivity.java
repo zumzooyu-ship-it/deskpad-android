@@ -126,6 +126,7 @@ public final class MainActivity extends Activity {
     private TextView toastText;
     private TextView toastUndoBtn;
     private Models.UndoSnapshot lastUndo = null;
+    private boolean pendingPhotoGc = false;
     private final Runnable hideToastRunnable = this::hideToast;
 
     private PinLockView pinOverlay;
@@ -392,7 +393,7 @@ public final class MainActivity extends Activity {
     }
 
     private void scheduleAutoBackup() {
-        if (state == null || state.isDemo || state.bills.isEmpty()) return;
+        if (state == null || state.isDemo || (state.bills.isEmpty() && state.lastAutoBackupAt <= 0L)) return;
         if (state.backupTreeUri == null || state.backupTreeUri.isEmpty()) return;
         autoBackupPending = true;
         uiHandler.removeCallbacks(autoBackupRunnable);
@@ -401,7 +402,7 @@ public final class MainActivity extends Activity {
 
     private void runAutoBackupAsync(final boolean explicitManual) {
         if (state == null || state.backupTreeUri == null || state.backupTreeUri.isEmpty()) return;
-        if (!explicitManual && (state.isDemo || state.bills.isEmpty())) return;
+        if (!explicitManual && (state.isDemo || (state.bills.isEmpty() && state.lastAutoBackupAt <= 0L))) return;
         if (!AutoBackupManager.hasPersistedWritePermission(this, state.backupTreeUri)) {
             if (explicitManual) showToast("Please reconnect your backup folder first", null);
             return;
@@ -545,6 +546,12 @@ public final class MainActivity extends Activity {
         if (savedInstanceState != null) {
             challanForm.restoreCameraTempPath(savedInstanceState.getString("cam_temp_path"));
             syncController.restorePendingIncomingUri(savedInstanceState.getString("pending_in_uri"));
+            activeTab = savedInstanceState.getInt("active_tab", TAB_PARTIES);
+            typeFilter = savedInstanceState.getString("type_filter", LedgerEngine.FILTER_ALL);
+            letterFilter = savedInstanceState.getString("letter_filter", LedgerEngine.FILTER_ALL);
+            overdueOnly = savedInstanceState.getBoolean("overdue_only", false);
+            partySortMode = savedInstanceState.getInt("party_sort", LedgerEngine.SORT_AZ);
+            billSortMode = savedInstanceState.getInt("bill_sort", LedgerEngine.BILL_SORT_NEWEST);
         }
 
         buildRootUi();
@@ -578,6 +585,12 @@ public final class MainActivity extends Activity {
             String inUri = syncController.getPendingIncomingUri();
             if (inUri != null) outState.putString("pending_in_uri", inUri);
         }
+        outState.putInt("active_tab", activeTab);
+        outState.putString("type_filter", typeFilter);
+        outState.putString("letter_filter", letterFilter);
+        outState.putBoolean("overdue_only", overdueOnly);
+        outState.putInt("party_sort", partySortMode);
+        outState.putInt("bill_sort", billSortMode);
     }
 
     @Override
@@ -858,7 +871,7 @@ public final class MainActivity extends Activity {
 
         toastBar = buildToastBar();
         FrameLayout.LayoutParams tLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         tLp.leftMargin = Theme.dp(this, 16);
         tLp.rightMargin = Theme.dp(this, 16);
@@ -1103,16 +1116,20 @@ public final class MainActivity extends Activity {
         bar.setVisibility(View.GONE);
 
         toastText = Theme.makeText(this, "", 12.8f, Color.WHITE, true);
-        toastText.setMaxLines(2);
+        toastText.setMaxLines(3);
+        toastText.setEllipsize(TextUtils.TruncateAt.END);
+        toastText.setLineSpacing(Theme.dp(this, 2), 1f);
         bar.addView(toastText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         toastUndoBtn = Theme.makeSmallButton(this, "Undo", Theme.PRIMARY_2, Color.WHITE, Color.parseColor("#44FFFFFF"));
-        toastUndoBtn.setMinHeight(Theme.dp(this, 30));
+        toastUndoBtn.setSingleLine(true);
+        toastUndoBtn.setMinHeight(Theme.dp(this, 32));
         toastUndoBtn.setVisibility(View.GONE);
         toastUndoBtn.setOnClickListener(v -> {
             Models.UndoSnapshot u = lastUndo;
             lastUndo = null;
-            hideToast();
+            pendingPhotoGc = false;
+            hideToast(false);
             if (u != null) {
                 LedgerEngine.restoreUndo(state, u);
                 saveStateAsync();
@@ -1142,10 +1159,14 @@ public final class MainActivity extends Activity {
         hideToast(true);
     }
 
-    private void hideToast(boolean unused) {
+    private void hideToast(boolean runDeferredGc) {
         uiHandler.removeCallbacks(hideToastRunnable);
         toastBar.setVisibility(View.GONE);
         lastUndo = null;
+        if (runDeferredGc && pendingPhotoGc) {
+            pendingPhotoGc = false;
+            gcPhotosAsync();
+        }
     }
 
     // ---- Navigation & Rendering ----
@@ -1259,6 +1280,7 @@ public final class MainActivity extends Activity {
     }
 
     private void renderSyncTab(int partyCount, int billCount) {
+        final int prevScrollY = syncScrollHost.getScrollY();
         syncScrollHost.removeAllViews();
         long sizeBytes = storage.computeVaultSizeBytes();
         int photoCount = storage.countStoredPhotos();
@@ -1290,7 +1312,7 @@ public final class MainActivity extends Activity {
                                 state, "Cleared #" + entry.bill.challanNo + " from bin");
                         LedgerEngine.removeFromBin(state, entry.bill.id);
                         saveLocalStateOnlyAsync();
-                        gcPhotosAsync();
+                        pendingPhotoGc = true;
                         renderAll();
                         Theme.hapticSuccess(MainActivity.this);
                         showToast(undo.message, undo);
@@ -1374,6 +1396,9 @@ public final class MainActivity extends Activity {
         View inner = content.getChildAt(0);
         content.removeAllViews();
         syncScrollHost.addView(inner);
+        if (prevScrollY > 0) {
+            syncScrollHost.post(() -> syncScrollHost.scrollTo(0, prevScrollY));
+        }
     }
 
     void onLockButtonClicked() {

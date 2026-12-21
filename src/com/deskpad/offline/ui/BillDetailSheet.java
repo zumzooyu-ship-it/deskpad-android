@@ -243,13 +243,17 @@ final class BillDetailSheet {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, Theme.dp(activity, 5), 0, Theme.dp(activity, 5));
         TextView k = Theme.makeText(activity, key, 12.8f, Theme.TEXT_MUTED, false);
-        row.addView(k, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        k.setSingleLine(true);
+        LinearLayout.LayoutParams kLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        kLp.rightMargin = Theme.dp(activity, 12);
+        row.addView(k, kLp);
         TextView v = Theme.makeText(activity, value, 13.5f, valColor, true);
         if (tabular) Theme.applyTabular(v);
-        v.setSingleLine(true);
+        v.setMaxLines(2);
         v.setEllipsize(TextUtils.TruncateAt.END);
         v.setGravity(Gravity.END);
-        row.addView(v);
+        row.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return row;
     }
 }
