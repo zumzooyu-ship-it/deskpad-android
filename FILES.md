@@ -2,7 +2,7 @@
 
 Fetch these **`raw.githubusercontent.com`** URLs directly (do **not** fetch `github.com/.../blob/...` HTML pages, which add markup, collapse whitespace, and strip Java `<Generics>`).
 
-Every source file is compact (≤ 42 KB).
+Current version: **DeskPad v2.4.0** (`versionCode=5`, 28 Java source files, pure Android SDK Java, zero `INTERNET` permission).
 
 ## Manifest, Build & Tests
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/AndroidManifest.xml
@@ -30,24 +30,27 @@ Every source file is compact (≤ 42 KB).
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/core/PinSecurity.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/core/SnapshotCodec.java
 
-## Storage & Imaging
+## Storage, Auto-Backup & Imaging
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/data/StorageManager.java
+- https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/data/AutoBackupManager.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/data/PhotoProcessor.java
 
 ## Native Android UI
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/MainActivity.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/HeaderAndFilters.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/BillCardBuilder.java
+- https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/BillDetailSheet.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/PartyDetailSheet.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/ChallanFormSheet.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/PaymentSheets.java
-- https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/PaperQueueSheet.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/PhotoLightbox.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/SyncTabBuilder.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/SyncController.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/PinLockView.java
+- https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/BiometricHelper.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/SlideToConfirmView.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/ZoomImageView.java
+- https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/FitTextView.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/Sheets.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/Icons.java
 - https://raw.githubusercontent.com/zumzooyu-ship-it/deskpad-android/main/src/com/deskpad/offline/ui/Theme.java

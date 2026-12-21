@@ -41,11 +41,17 @@ public final class SnapshotCodec {
         root.put("autoLock", state.autoLock);
         root.put("flagSecure", state.flagSecure);
         root.put("defaultDocMode", state.defaultDocMode);
+        root.put("biometricEnabled", state.biometricEnabled);
+        root.put("backupTreeUri", safe(state.backupTreeUri));
+        root.put("backupFolderLabel", safe(state.backupFolderLabel));
+        root.put("lastAutoBackupAt", state.lastAutoBackupAt);
         root.put("isDemo", state.isDemo);
         root.put("lastExportAt", state.lastExportAt);
         root.put("lastChallanNo", safe(state.lastChallanNo));
         root.put("lastCashSerial", safe(state.lastCashSerial));
         root.put("lastGstSerial", safe(state.lastGstSerial));
+        root.put("pinFailedAttempts", state.pinFailedAttempts);
+        root.put("pinLockoutUntilMs", state.pinLockoutUntilMs);
 
         List<Object> bills = new ArrayList<>();
         for (Models.Bill b : state.bills) bills.add(encodeBillLocal(b));
@@ -89,13 +95,19 @@ public final class SnapshotCodec {
         st.pinHash = MiniJson.getString(root, "pinHash", "");
         st.pinSalt = MiniJson.getString(root, "pinSalt", "");
         st.autoLock = MiniJson.getBool(root, "autoLock", true);
-        st.flagSecure = MiniJson.getBool(root, "flagSecure", false);
+        st.flagSecure = MiniJson.getBool(root, "flagSecure", true);
         st.defaultDocMode = MiniJson.getBool(root, "defaultDocMode", true);
+        st.biometricEnabled = MiniJson.getBool(root, "biometricEnabled", false);
+        st.backupTreeUri = MiniJson.getString(root, "backupTreeUri", "");
+        st.backupFolderLabel = MiniJson.getString(root, "backupFolderLabel", "");
+        st.lastAutoBackupAt = MiniJson.getLong(root, "lastAutoBackupAt", 0L);
         st.isDemo = MiniJson.getBool(root, "isDemo", false);
         st.lastExportAt = MiniJson.getLong(root, "lastExportAt", 0L);
         st.lastChallanNo = MiniJson.getString(root, "lastChallanNo", "");
         st.lastCashSerial = MiniJson.getString(root, "lastCashSerial", "");
         st.lastGstSerial = MiniJson.getString(root, "lastGstSerial", "");
+        st.pinFailedAttempts = MiniJson.getInt(root, "pinFailedAttempts", 0);
+        st.pinLockoutUntilMs = MiniJson.getLong(root, "pinLockoutUntilMs", 0L);
 
         List<Object> billsList = MiniJson.asList(root.get("bills"));
         if (billsList != null) {

@@ -4,10 +4,13 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -27,18 +30,26 @@ import android.window.OnBackInvokedDispatcher;
 import com.deskpad.offline.core.FormatUtils;
 import com.deskpad.offline.core.LedgerEngine;
 import com.deskpad.offline.core.PinSecurity;
+import com.deskpad.offline.core.SnapshotCodec;
+import com.deskpad.offline.data.AutoBackupManager;
 import com.deskpad.offline.data.StorageManager;
 import com.deskpad.offline.model.Models;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * DeskPad (outer discreet name) / ChallanDesk (inner pending challan tracker).
- * Thin coordinator delegating UI sheets and flows to focused classes in this package.
- * 100% pure native Android Java Views UI — ZERO WebView, ZERO INTERNET permission.
+ * Pure native Android Java Views UI — ZERO WebView, ZERO INTERNET permission.
+ * Features Warm Paper Ledger UI, Biometric + PIN Lock (no lock-screen wipe button),
+ * and Persistent External Folder Auto-Backup (survives uninstall & Clear Data).
  */
 public final class MainActivity extends Activity {
 
@@ -50,6 +61,10 @@ public final class MainActivity extends Activity {
     static final int REQ_GALLERY = 102;
     static final int REQ_IMPORT_JSON = 103;
     static final int REQ_EXPORT_SAF = 104;
+    static final int REQ_PICK_BACKUP_DIR = 105;
+
+    private static final int MAX_BACKUP_BYTES = 50 * 1024 * 1024;
+    private static final long AUTO_BACKUP_DEBOUNCE_MS = 1500L;
 
     private StorageManager storage;
     private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
@@ -59,6 +74,19 @@ public final class MainActivity extends Activity {
     private boolean appUnlocked = true;
     private boolean ignoreNextAutoLock = false;
     private boolean isChangingPin = false;
+    private boolean isPaused = false;
+
+    // Biometric prompt lifecycle state
+    private CancellationSignal biometricSignal = null;
+    private boolean biometricPromptActive = false;
+    private boolean biometricAutoTriedThisLock = false;
+
+    // Persistent external auto-backup debounce
+    private boolean autoBackupPending = false;
+    private final Runnable autoBackupRunnable = () -> {
+        autoBackupPending = false;
+        runAutoBackupAsync(false);
+    };
 
     // UI filter state
     private int activeTab = TAB_PARTIES;
@@ -79,19 +107,20 @@ public final class MainActivity extends Activity {
     // Layout refs
     private FrameLayout rootFrame;
     private LinearLayout mainColumn;
+    private FrameLayout contentFrame;
     private ListView partiesListView;
     private ListView billsListView;
     private LinearLayout emptyStateView;
     private TextView emptyTitle;
     private TextView emptySub;
     private TextView emptyCta;
+    private TextView emptySampleBtn;
     private ScrollView syncScrollHost;
 
-    private LinearLayout bottomNav;
-    private final FrameLayout[] navIconWraps = new FrameLayout[3];
+    // Floating pill bottom dock (Parties | All Bills | Settings | + Add Challan)
+    private LinearLayout floatingDock;
     private final ImageView[] navIcons = new ImageView[3];
     private final TextView[] navLabels = new TextView[3];
-    private LinearLayout fabAdd;
 
     private LinearLayout toastBar;
     private TextView toastText;
@@ -108,6 +137,8 @@ public final class MainActivity extends Activity {
     private List<Models.PartyGroup> displayedParties = new ArrayList<>();
     private List<Models.Bill> displayedBills = new ArrayList<>();
 
+    private int insetLeft = 0;
+    private int insetRight = 0;
     private int insetTop = 0;
     private int insetBottom = 0;
 
@@ -116,13 +147,39 @@ public final class MainActivity extends Activity {
     StorageManager getStorage() { return storage; }
     ExecutorService getIoPool() { return ioPool; }
     Handler getUiHandler() { return uiHandler; }
+    int getInsetLeft() { return insetLeft; }
+    int getInsetRight() { return insetRight; }
     int getInsetTop() { return insetTop; }
     int getInsetBottom() { return insetBottom; }
+    boolean isAlive() { return !isFinishing() && !isDestroyed(); }
     String getOpenPartyKey() { return openPartyKey; }
     void setOpenPartyKey(String key) { openPartyKey = key; }
     void setLetterFilter(String key) { letterFilter = key; }
     void setIgnoreNextAutoLock(boolean ignore) { ignoreNextAutoLock = ignore; }
     BillCardBuilder.BillActions getBillActions() { return billActions; }
+
+    void runIo(Runnable task) {
+        if (task == null || !isAlive() || ioPool.isShutdown()) return;
+        try {
+            ioPool.execute(task);
+        } catch (RejectedExecutionException ignored) {}
+    }
+
+    static byte[] readLimitedBytes(InputStream is, int maxBytes) throws IOException {
+        if (is == null) throw new IOException("Empty input stream");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = is.read(buf)) != -1) {
+            total += n;
+            if (total > maxBytes) {
+                throw new IOException("File exceeds maximum allowed size");
+            }
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
 
     void setPartyDetailHooks(Dialog d, Runnable refresh) {
         partyDetailDialog = d;
@@ -139,12 +196,13 @@ public final class MainActivity extends Activity {
         challanForm.show(prefillParty, prefillCity, editBillId);
     }
 
-    void openPaperQueue() {
-        PaperQueueSheet.show(this, this);
-    }
-
     void setTypeFilter(String filter) {
         typeFilter = filter;
+        renderAll();
+    }
+
+    void toggleTypeFilter(String filter) {
+        typeFilter = filter.equals(typeFilter) ? LedgerEngine.FILTER_ALL : filter;
         renderAll();
     }
 
@@ -174,11 +232,52 @@ public final class MainActivity extends Activity {
         renderActiveListOnly();
     }
 
+    void tryLoadSampleData() {
+        if (!state.bills.isEmpty() || !state.bin.isEmpty()) {
+            Sheets.showConfirmModal(
+                    this, state.flagSecure,
+                    "App Is Not Empty",
+                    "Sample data can only be loaded when there are no open or recovery-bin challans, "
+                            + "so your real records are never replaced.",
+                    "Got It",
+                    Theme.PRIMARY,
+                    null,
+                    null
+            );
+            return;
+        }
+        Sheets.showConfirmModal(
+                this, state.flagSecure,
+                "Load Sample Data?",
+                "Adds 6 preview parties with mixed Cash/GST bills and sample slip photos so you can try out the app. "
+                        + "You can clear them anytime in one tap.",
+                "Load Samples",
+                Theme.PRIMARY,
+                () -> {
+                    if (!state.bills.isEmpty() || !state.bin.isEmpty()) return;
+                    Models.AppState demo = storage.createDemoState();
+                    state.bills = demo.bills;
+                    state.bin.clear();
+                    state.paperQueue.clear();
+                    state.isDemo = true;
+                    state.lastChallanNo = demo.lastChallanNo;
+                    state.lastCashSerial = demo.lastCashSerial;
+                    state.lastGstSerial = demo.lastGstSerial;
+                    saveLocalStateOnlyAsync();
+                    activeTab = TAB_PARTIES;
+                    renderAll();
+                    Theme.hapticSuccess(this);
+                    showToast("Sample parties loaded for preview", null);
+                },
+                null
+        );
+    }
+
     void confirmClearDemo() {
         Sheets.showConfirmModal(
                 this, state.flagSecure,
                 "Clear Sample Data?",
-                "Removes demo parties and sample slips so you can enter your real pending challans.",
+                "Removes preview parties and sample slips so you can enter your real pending challans.",
                 "Start Fresh",
                 Theme.PRIMARY,
                 () -> {
@@ -189,8 +288,8 @@ public final class MainActivity extends Activity {
                     state.lastChallanNo = "";
                     state.lastCashSerial = "";
                     state.lastGstSerial = "";
-                    ioPool.execute(() -> storage.wipeAllPhotos());
-                    saveStateAsync();
+                    runIo(() -> storage.wipeAllPhotos());
+                    saveLocalStateOnlyAsync();
                     renderAll();
                     showToast("Ready for your real challans", null);
                 },
@@ -198,13 +297,237 @@ public final class MainActivity extends Activity {
         );
     }
 
+    /** Saves local state AND schedules a debounced external folder auto-backup (if enabled & non-demo). */
     void saveStateAsync() {
-        final Models.AppState snapshot = state;
-        ioPool.execute(() -> storage.saveState(snapshot));
+        saveLocalStateOnlyAsync();
+        scheduleAutoBackup();
+    }
+
+    private void saveLocalStateOnlyAsync() {
+        final Models.AppState snapshot = state.snapshotCopy();
+        runIo(() -> storage.saveState(snapshot));
     }
 
     void gcPhotosAsync() {
-        ioPool.execute(() -> storage.gcOrphanedPhotos(state));
+        final Models.AppState snapshot = state.snapshotCopy();
+        runIo(() -> storage.gcOrphanedPhotos(snapshot));
+    }
+
+    // ---- Persistent External Auto-Backup (SAF Folder) ----
+
+    private void launchBackupFolderPicker() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            ignoreNextAutoLock = true;
+            startActivityForResult(intent, REQ_PICK_BACKUP_DIR);
+            showToast("Pick or create a subfolder (e.g., Download → DeskPadBackup)", null);
+        } catch (Exception e) {
+            ignoreNextAutoLock = false;
+            showToast("Folder picker not available on this device", null);
+        }
+    }
+
+    private void handleBackupFolderPicked(Uri treeUri) {
+        if (treeUri == null) return;
+        try {
+            int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+            getContentResolver().takePersistableUriPermission(treeUri, flags);
+        } catch (Throwable ignored) {}
+
+        final String uriStr = treeUri.toString();
+        final String label = AutoBackupManager.extractFolderLabel(treeUri);
+        state.backupTreeUri = uriStr;
+        state.backupFolderLabel = label;
+        saveLocalStateOnlyAsync();
+        renderAll();
+
+        // Check immediately whether DeskPad_AutoBackup.json ALREADY exists before ever overwriting!
+        runIo(() -> {
+            byte[] existingBytes = null;
+            try {
+                existingBytes = AutoBackupManager.readBackup(MainActivity.this, uriStr, MAX_BACKUP_BYTES);
+            } catch (Throwable ignored) {}
+
+            final byte[] found = existingBytes;
+            uiHandler.post(() -> {
+                if (!isAlive()) return;
+                if (found != null && found.length > 0) {
+                    try {
+                        String json = new String(found, StandardCharsets.UTF_8);
+                        if (json.startsWith("\uFEFF")) json = json.substring(1);
+                        final SnapshotCodec.ParsedSnapshot parsed =
+                                SnapshotCodec.decodeSnapshot(json, storage.createPhotoBridge());
+                        if (!parsed.bills.isEmpty()) {
+                            Sheets.showConfirmModal(
+                                    MainActivity.this, state.flagSecure,
+                                    "Existing Backup Found",
+                                    "Found " + parsed.bills.size() + " challans (" + parsed.partyCount
+                                            + " parties) inside " + AutoBackupManager.BACKUP_FILE_NAME
+                                            + ". Would you like to restore them now?",
+                                    "Restore Now",
+                                    Theme.PRIMARY,
+                                    () -> syncController.openImportModeDialog(parsed),
+                                    () -> {
+                                        gcPhotosAsync();
+                                        showToast("Backup folder linked — existing backup kept", null);
+                                    }
+                            );
+                            return;
+                        }
+                    } catch (Throwable ignored) {
+                        gcPhotosAsync();
+                    }
+                }
+                if (!state.isDemo && !state.bills.isEmpty()) {
+                    runAutoBackupAsync(false);
+                } else {
+                    showToast("Auto-backup folder connected: " + label, null);
+                }
+            });
+        });
+    }
+
+    private void scheduleAutoBackup() {
+        if (state == null || state.isDemo || state.bills.isEmpty()) return;
+        if (state.backupTreeUri == null || state.backupTreeUri.isEmpty()) return;
+        autoBackupPending = true;
+        uiHandler.removeCallbacks(autoBackupRunnable);
+        uiHandler.postDelayed(autoBackupRunnable, AUTO_BACKUP_DEBOUNCE_MS);
+    }
+
+    private void runAutoBackupAsync(final boolean explicitManual) {
+        if (state == null || state.backupTreeUri == null || state.backupTreeUri.isEmpty()) return;
+        if (!explicitManual && (state.isDemo || state.bills.isEmpty())) return;
+        if (!AutoBackupManager.hasPersistedWritePermission(this, state.backupTreeUri)) {
+            if (explicitManual) showToast("Please reconnect your backup folder first", null);
+            return;
+        }
+        final String uriStr = state.backupTreeUri;
+        final Models.AppState snapCopy = state.snapshotCopy();
+        if (explicitManual) showToast("Backing up to folder...", null);
+        runIo(() -> {
+            try {
+                long now = System.currentTimeMillis();
+                String json = SnapshotCodec.encodeSnapshot(snapCopy, now, storage.createPhotoBridge());
+                final long savedAt = AutoBackupManager.writeBackup(MainActivity.this, uriStr, json);
+                uiHandler.post(() -> {
+                    if (!isAlive()) return;
+                    state.lastAutoBackupAt = savedAt;
+                    saveLocalStateOnlyAsync();
+                    if (activeTab == TAB_SYNC) renderAll();
+                    if (explicitManual) {
+                        Theme.hapticSuccess(MainActivity.this);
+                        showToast("Saved " + AutoBackupManager.BACKUP_FILE_NAME, null);
+                    }
+                });
+            } catch (Throwable e) {
+                if (explicitManual) {
+                    uiHandler.post(() -> {
+                        if (isAlive()) showToast("Backup failed — check folder permission", null);
+                    });
+                }
+            }
+        });
+    }
+
+    private void restoreFromBackupFolder() {
+        if (state.backupTreeUri == null || state.backupTreeUri.isEmpty()) return;
+        final String uriStr = state.backupTreeUri;
+        showToast("Reading backup file...", null);
+        runIo(() -> {
+            try {
+                byte[] bytes = AutoBackupManager.readBackup(MainActivity.this, uriStr, MAX_BACKUP_BYTES);
+                String json = new String(bytes, StandardCharsets.UTF_8);
+                if (json.startsWith("\uFEFF")) json = json.substring(1);
+                final SnapshotCodec.ParsedSnapshot parsed =
+                        SnapshotCodec.decodeSnapshot(json, storage.createPhotoBridge());
+                uiHandler.post(() -> {
+                    if (isAlive()) syncController.openImportModeDialog(parsed);
+                });
+            } catch (Throwable e) {
+                uiHandler.post(() -> {
+                    if (isAlive()) {
+                        Theme.hapticError(MainActivity.this);
+                        showToast("No readable backup found in that folder", null);
+                    }
+                });
+            }
+        });
+    }
+
+    private void disableAutoBackup() {
+        if (state.backupTreeUri != null && !state.backupTreeUri.isEmpty()) {
+            try {
+                getContentResolver().releasePersistableUriPermission(
+                        Uri.parse(state.backupTreeUri),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } catch (Throwable ignored) {}
+        }
+        uiHandler.removeCallbacks(autoBackupRunnable);
+        autoBackupPending = false;
+        state.backupTreeUri = "";
+        state.backupFolderLabel = "";
+        state.lastAutoBackupAt = 0L;
+        saveLocalStateOnlyAsync();
+        renderAll();
+        showToast("Auto-backup turned off (existing file kept)", null);
+    }
+
+    // ---- Biometric Unlock Helpers ----
+
+    private boolean canUseBiometricUnlock() {
+        return state != null && state.hasPin() && state.biometricEnabled
+                && BiometricHelper.canAuthenticate(this);
+    }
+
+    private void triggerBiometricPrompt() {
+        if (isPaused || !isAlive() || appUnlocked || !canUseBiometricUnlock() || biometricPromptActive) {
+            return;
+        }
+        cancelBiometricPrompt();
+        biometricPromptActive = true;
+        biometricSignal = BiometricHelper.promptUnlock(
+                this,
+                () -> {
+                    biometricPromptActive = false;
+                    biometricSignal = null;
+                    if (!isAlive() || appUnlocked) return;
+                    clearFailedPinAttempts();
+                    Theme.hapticSuccess(MainActivity.this);
+                    pinOverlay.setVisibility(View.GONE);
+                    appUnlocked = true;
+                    setLockChromeVisible(false);
+                    renderAll();
+                    syncController.maybeProcessPendingIncomingIntent();
+                },
+                () -> {
+                    biometricPromptActive = false;
+                    biometricSignal = null;
+                }
+        );
+        if (biometricSignal == null) {
+            biometricPromptActive = false;
+        }
+    }
+
+    private void cancelBiometricPrompt() {
+        biometricPromptActive = false;
+        if (biometricSignal != null) {
+            try { biometricSignal.cancel(); } catch (Throwable ignored) {}
+            biometricSignal = null;
+        }
+    }
+
+    private void clearFailedPinAttempts() {
+        if (state.pinFailedAttempts != 0 || state.pinLockoutUntilMs != 0L) {
+            state.pinFailedAttempts = 0;
+            state.pinLockoutUntilMs = 0L;
+            saveLocalStateOnlyAsync();
+        }
     }
 
     // ---- Activity Lifecycle ----
@@ -219,6 +542,10 @@ public final class MainActivity extends Activity {
         challanForm = new ChallanFormSheet(this, this);
         syncController = new SyncController(this, this);
         headerUi = new HeaderAndFilters(this, this);
+        if (savedInstanceState != null) {
+            challanForm.restoreCameraTempPath(savedInstanceState.getString("cam_temp_path"));
+            syncController.restorePendingIncomingUri(savedInstanceState.getString("pending_in_uri"));
+        }
 
         buildRootUi();
         setContentView(rootFrame);
@@ -229,6 +556,7 @@ public final class MainActivity extends Activity {
 
         if (state.hasPin()) {
             appUnlocked = false;
+            biometricAutoTriedThisLock = false;
             setLockChromeVisible(true);
             pinOverlay.showMode(PinLockView.Mode.UNLOCK);
         } else {
@@ -237,6 +565,19 @@ public final class MainActivity extends Activity {
             syncController.maybeProcessPendingIncomingIntent();
         }
         renderAll();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (challanForm != null) {
+            String camPath = challanForm.getCameraTempPath();
+            if (camPath != null) outState.putString("cam_temp_path", camPath);
+        }
+        if (syncController != null) {
+            String inUri = syncController.getPendingIncomingUri();
+            if (inUri != null) outState.putString("pending_in_uri", inUri);
+        }
     }
 
     @Override
@@ -250,7 +591,16 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (state.hasPin() && state.autoLock && !ignoreNextAutoLock
+        isPaused = true;
+        if (autoBackupPending) {
+            uiHandler.removeCallbacks(autoBackupRunnable);
+            autoBackupPending = false;
+            runAutoBackupAsync(false);
+        }
+        if (!biometricPromptActive) {
+            cancelBiometricPrompt();
+        }
+        if (state.hasPin() && state.autoLock && !ignoreNextAutoLock && !biometricPromptActive
                 && (!pinOverlay.isShowing() || pinOverlay.getMode() != PinLockView.Mode.UNLOCK)) {
             lockNowInternal();
         }
@@ -259,17 +609,27 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        isPaused = false;
         ignoreNextAutoLock = false;
         List<String> expired = LedgerEngine.purgeExpiredBin(state, System.currentTimeMillis());
         if (!expired.isEmpty()) {
-            saveStateAsync();
+            saveLocalStateOnlyAsync();
             gcPhotosAsync();
         }
-        if (appUnlocked) renderAll();
+        if (appUnlocked) {
+            renderAll();
+        } else if (pinOverlay.isShowing() && pinOverlay.getMode() == PinLockView.Mode.UNLOCK
+                && canUseBiometricUnlock() && !biometricAutoTriedThisLock && !biometricPromptActive) {
+            biometricAutoTriedThisLock = true;
+            uiHandler.postDelayed(this::triggerBiometricPrompt, 120L);
+        }
     }
 
     @Override
     protected void onDestroy() {
+        cancelBiometricPrompt();
+        uiHandler.removeCallbacks(autoBackupRunnable);
+        if (pinOverlay != null) pinOverlay.cancelTimers();
         uiHandler.removeCallbacksAndMessages(null);
         ioPool.shutdown();
         super.onDestroy();
@@ -289,6 +649,8 @@ public final class MainActivity extends Activity {
             syncController.importFromUri(data.getData());
         } else if (requestCode == REQ_EXPORT_SAF && data != null) {
             syncController.finishSafExport(data.getData());
+        } else if (requestCode == REQ_PICK_BACKUP_DIR && data != null && data.getData() != null) {
+            handleBackupFolderPicked(data.getData());
         }
     }
 
@@ -309,38 +671,46 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT < 35) {
             w.setStatusBarColor(barColor);
             if (Build.VERSION.SDK_INT >= 27) {
-                w.setNavigationBarColor(lightBars ? Theme.SURFACE : Theme.PRIMARY);
+                w.setNavigationBarColor(lightBars ? Theme.BG : Theme.PRIMARY);
             }
         }
         if (Build.VERSION.SDK_INT >= 30) {
-            android.view.WindowInsetsController ctrl = w.getInsetsController();
-            if (ctrl != null) {
-                int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ctrl.setSystemBarsAppearance(lightBars ? mask : 0, mask);
-            }
+            try {
+                if (w.peekDecorView() != null) {
+                    android.view.WindowInsetsController ctrl = w.getInsetsController();
+                    if (ctrl != null) {
+                        int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                        ctrl.setSystemBarsAppearance(lightBars ? mask : 0, mask);
+                    }
+                }
+            } catch (Throwable ignored) {}
         } else {
-            View decor = w.getDecorView();
-            int flags = decor.getSystemUiVisibility();
-            if (lightBars) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            if (Build.VERSION.SDK_INT >= 26) {
-                if (lightBars) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            }
-            decor.setSystemUiVisibility(flags);
+            try {
+                View decor = w.peekDecorView();
+                if (decor == null) return;
+                int flags = decor.getSystemUiVisibility();
+                if (lightBars) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 26) {
+                    if (lightBars) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                decor.setSystemUiVisibility(flags);
+            } catch (Throwable ignored) {}
         }
     }
 
     private void setLockChromeVisible(boolean locked) {
         if (locked) {
-            hideToast();
+            hideToast(false);
             mainColumn.setVisibility(View.INVISIBLE);
-            fabAdd.setVisibility(View.GONE);
+            floatingDock.setVisibility(View.GONE);
             setStatusBarLightMode(false, Theme.PRIMARY);
         } else {
             mainColumn.setVisibility(View.VISIBLE);
-            setStatusBarLightMode(true, Theme.SURFACE);
+            floatingDock.setVisibility(View.VISIBLE);
+            setStatusBarLightMode(true, Theme.BG);
         }
     }
 
@@ -350,9 +720,13 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets sys = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                insetLeft = sys.left;
+                insetRight = sys.right;
                 insetTop = sys.top;
                 insetBottom = sys.bottom;
             } else {
+                insetLeft = insets.getSystemWindowInsetLeft();
+                insetRight = insets.getSystemWindowInsetRight();
                 insetTop = insets.getSystemWindowInsetTop();
                 insetBottom = insets.getSystemWindowInsetBottom();
             }
@@ -363,21 +737,27 @@ public final class MainActivity extends Activity {
     }
 
     private void applyInsetsPadding() {
-        headerUi.applyTopInset(insetTop);
-        bottomNav.setPadding(
-                Theme.dp(this, 8), Theme.dp(this, 7),
-                Theme.dp(this, 8), insetBottom + Theme.dp(this, 9));
-        FrameLayout.LayoutParams fabLp = (FrameLayout.LayoutParams) fabAdd.getLayoutParams();
-        fabLp.bottomMargin = insetBottom + Theme.dp(this, 72);
-        fabAdd.setLayoutParams(fabLp);
+        headerUi.applyInsets(insetLeft, insetTop, insetRight);
+        if (contentFrame != null) {
+            contentFrame.setPadding(insetLeft, 0, insetRight, 0);
+        }
+        int listBottomPad = insetBottom + Theme.dp(this, 96);
+        partiesListView.setPadding(0, Theme.dp(this, 4), 0, listBottomPad);
+        billsListView.setPadding(0, Theme.dp(this, 4), 0, listBottomPad);
+
+        FrameLayout.LayoutParams dLp = (FrameLayout.LayoutParams) floatingDock.getLayoutParams();
+        dLp.leftMargin = insetLeft + Theme.dp(this, 14);
+        dLp.rightMargin = insetRight + Theme.dp(this, 14);
+        dLp.bottomMargin = insetBottom + Theme.dp(this, 12);
+        floatingDock.setLayoutParams(dLp);
 
         FrameLayout.LayoutParams tLp = (FrameLayout.LayoutParams) toastBar.getLayoutParams();
-        tLp.bottomMargin = insetBottom + Theme.dp(this, 78);
+        tLp.leftMargin = insetLeft + Theme.dp(this, 16);
+        tLp.rightMargin = insetRight + Theme.dp(this, 16);
+        tLp.bottomMargin = insetBottom + Theme.dp(this, 84);
         toastBar.setLayoutParams(tLp);
 
-        pinOverlay.setPadding(
-                Theme.dp(this, 20), insetTop + Theme.dp(this, 28),
-                Theme.dp(this, 20), insetBottom + Theme.dp(this, 24));
+        pinOverlay.applyInsets(insetLeft, insetTop, insetRight, insetBottom);
     }
 
     private void installBackHandler() {
@@ -438,11 +818,12 @@ public final class MainActivity extends Activity {
 
         mainColumn = new LinearLayout(this);
         mainColumn.setOrientation(LinearLayout.VERTICAL);
+        mainColumn.setBackgroundColor(Theme.BG);
         mainColumn.addView(headerUi.topHeader);
         mainColumn.addView(headerUi.controlsWrap);
         mainColumn.addView(headerUi.bannersWrap);
 
-        FrameLayout contentFrame = new FrameLayout(this);
+        contentFrame = new FrameLayout(this);
         partiesListView = makeCleanListView();
         partyAdapter = new PartyListAdapter();
         partiesListView.setAdapter(partyAdapter);
@@ -464,24 +845,16 @@ public final class MainActivity extends Activity {
 
         mainColumn.addView(contentFrame, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        LinearLayout navDividerWrap = new LinearLayout(this);
-        navDividerWrap.setOrientation(LinearLayout.VERTICAL);
-        navDividerWrap.setBackgroundColor(Theme.SURFACE);
-        navDividerWrap.setElevation(Theme.dp(this, 6));
-        navDividerWrap.addView(Theme.makeDivider(this), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Theme.dp(this, 1))));
-        navDividerWrap.addView(buildBottomNav(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        mainColumn.addView(navDividerWrap);
         rootFrame.addView(mainColumn, matchParent());
 
-        fabAdd = buildFab();
-        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Theme.dp(this, 52), Gravity.BOTTOM | Gravity.END);
-        fabLp.rightMargin = Theme.dp(this, 16);
-        fabLp.bottomMargin = Theme.dp(this, 72);
-        rootFrame.addView(fabAdd, fabLp);
+        // Signature Floating Pill Bottom Dock (Parties | All Bills | Settings | + Add Challan)
+        floatingDock = buildFloatingDock();
+        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this, 64), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        dockLp.leftMargin = Theme.dp(this, 14);
+        dockLp.rightMargin = Theme.dp(this, 14);
+        dockLp.bottomMargin = Theme.dp(this, 12);
+        rootFrame.addView(floatingDock, dockLp);
 
         toastBar = buildToastBar();
         FrameLayout.LayoutParams tLp = new FrameLayout.LayoutParams(
@@ -489,14 +862,37 @@ public final class MainActivity extends Activity {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         tLp.leftMargin = Theme.dp(this, 16);
         tLp.rightMargin = Theme.dp(this, 16);
-        tLp.bottomMargin = Theme.dp(this, 78);
+        tLp.bottomMargin = Theme.dp(this, 84);
         rootFrame.addView(toastBar, tLp);
 
         pinOverlay = new PinLockView(this, new PinLockView.Callbacks() {
             @Override public boolean verifyCandidatePin(String pin) {
                 return PinSecurity.verifyPin(pin, state.pinHash, state.pinSalt);
             }
+            @Override public boolean canUseBiometricUnlock() {
+                return MainActivity.this.canUseBiometricUnlock();
+            }
+            @Override public void onBiometricUnlockRequested() {
+                triggerBiometricPrompt();
+            }
+            @Override public long getLockoutRemainingMs() {
+                return Math.max(0L, state.pinLockoutUntilMs - System.currentTimeMillis());
+            }
+            @Override public void recordFailedUnlockAttempt() {
+                state.pinFailedAttempts++;
+                long now = System.currentTimeMillis();
+                if (state.pinFailedAttempts >= 10) {
+                    state.pinLockoutUntilMs = now + 60_000L;
+                } else if (state.pinFailedAttempts >= 5) {
+                    state.pinLockoutUntilMs = now + 30_000L;
+                }
+                saveLocalStateOnlyAsync();
+            }
+            @Override public void clearFailedUnlockAttempts() {
+                clearFailedPinAttempts();
+            }
             @Override public void onUnlocked() {
+                cancelBiometricPrompt();
                 appUnlocked = true;
                 setLockChromeVisible(false);
                 renderAll();
@@ -510,7 +906,10 @@ public final class MainActivity extends Activity {
                     setLockChromeVisible(false);
                     state.pinHash = "";
                     state.pinSalt = "";
-                    saveStateAsync();
+                    state.biometricEnabled = false;
+                    state.pinFailedAttempts = 0;
+                    state.pinLockoutUntilMs = 0L;
+                    saveLocalStateOnlyAsync();
                     renderAll();
                     showToast("Privacy PIN removed", null);
                 }
@@ -520,9 +919,11 @@ public final class MainActivity extends Activity {
                 String salt = PinSecurity.generateSalt();
                 state.pinSalt = salt;
                 state.pinHash = PinSecurity.hashPin(newPin, salt);
+                state.pinFailedAttempts = 0;
+                state.pinLockoutUntilMs = 0L;
                 appUnlocked = true;
                 setLockChromeVisible(false);
-                saveStateAsync();
+                saveLocalStateOnlyAsync();
                 renderAll();
                 showToast("4-digit Privacy PIN saved", null);
             }
@@ -531,40 +932,6 @@ public final class MainActivity extends Activity {
                 pinOverlay.setVisibility(View.GONE);
                 setLockChromeVisible(false);
                 renderAll();
-            }
-            @Override public void onForgotPinRequested() {
-                Sheets.showConfirmModal(
-                        MainActivity.this, state.flagSecure,
-                        "Emergency Wipe & Reset PIN?",
-                        "Forgot your PIN? This permanently erases all stored parties, bills, "
-                                + "recovery bin, and slip photos, and removes the PIN lock.",
-                        "Wipe & Unlock",
-                        Theme.DANGER,
-                        () -> {
-                            state.bills.clear();
-                            state.bin.clear();
-                            state.paperQueue.clear();
-                            state.pinHash = "";
-                            state.pinSalt = "";
-                            state.isDemo = false;
-                            state.lastChallanNo = "";
-                            state.lastCashSerial = "";
-                            state.lastGstSerial = "";
-                            ioPool.execute(() -> storage.wipeAllPhotos());
-                            saveStateAsync();
-                            appUnlocked = true;
-                            pinOverlay.setVisibility(View.GONE);
-                            setLockChromeVisible(false);
-                            renderAll();
-                            showToast("PIN removed & all data wiped", null);
-                        },
-                        () -> {
-                            if (!appUnlocked) {
-                                setLockChromeVisible(true);
-                                pinOverlay.showMode(PinLockView.Mode.UNLOCK);
-                            }
-                        }
-                );
             }
         });
         pinOverlay.setVisibility(View.GONE);
@@ -586,13 +953,13 @@ public final class MainActivity extends Activity {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setGravity(Gravity.CENTER);
-        wrap.setPadding(Theme.dp(this, 32), Theme.dp(this, 24),
-                Theme.dp(this, 32), Theme.dp(this, 88));
+        wrap.setPadding(Theme.dp(this, 32), Theme.dp(this, 20),
+                Theme.dp(this, 32), Theme.dp(this, 100));
 
         FrameLayout icBox = new FrameLayout(this);
         icBox.setBackground(Theme.roundRect(this, Theme.SURFACE, Theme.BORDER, 1f, 16f));
         ImageView iv = new ImageView(this);
-        iv.setImageDrawable(Icons.create(this, Icons.Kind.CHECK, Theme.CASH, 24, 2.5f));
+        iv.setImageDrawable(Icons.create(this, Icons.Kind.BOOK, Theme.PRIMARY, 24, 2.0f));
         icBox.addView(iv, new FrameLayout.LayoutParams(
                 Theme.dp(this, 24), Theme.dp(this, 24), Gravity.CENTER));
         LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(
@@ -600,20 +967,21 @@ public final class MainActivity extends Activity {
         ibLp.bottomMargin = Theme.dp(this, 12);
         wrap.addView(icBox, ibLp);
 
-        emptyTitle = Theme.makeText(this, "No pending dues", 16f, Theme.TEXT, true);
+        emptyTitle = Theme.makeText(this, "No pending challans", 16.5f, Theme.TEXT, true);
         emptyTitle.setGravity(Gravity.CENTER);
         wrap.addView(emptyTitle);
 
-        emptySub = Theme.makeText(this, "Tap + Add Challan to log a pending slip.",
-                13.5f, Theme.TEXT_MUTED, false);
+        emptySub = Theme.makeText(this, "Tap + Add Challan below to log your first slip.",
+                13.2f, Theme.TEXT_MUTED, false);
         emptySub.setGravity(Gravity.CENTER);
+        emptySub.setLineSpacing(Theme.dp(this, 2.5f), 1f);
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sLp.topMargin = Theme.dp(this, 5);
         wrap.addView(emptySub, sLp);
 
         emptyCta = Theme.makeButton(this, "Clear Filters",
-                Theme.SURFACE, Theme.TEXT, Theme.BORDER_STRONG, 40, 11);
+                Theme.SURFACE, Theme.TEXT, Theme.BORDER_STRONG, 40, 12);
         emptyCta.setOnClickListener(v -> {
             headerUi.clearSearchTextSilently();
             searchQuery = "";
@@ -626,17 +994,31 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cLp.topMargin = Theme.dp(this, 14);
         wrap.addView(emptyCta, cLp);
+
+        emptySampleBtn = Theme.makeButton(this, "Load Sample Data to Try",
+                Theme.SURFACE_2, Theme.TEXT, Theme.BORDER_STRONG, 40, 99f);
+        emptySampleBtn.setPadding(Theme.dp(this, 18), Theme.dp(this, 8),
+                Theme.dp(this, 18), Theme.dp(this, 8));
+        emptySampleBtn.setTextSize(12.5f);
+        emptySampleBtn.setOnClickListener(v -> tryLoadSampleData());
+        emptySampleBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams smLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        smLp.topMargin = Theme.dp(this, 14);
+        wrap.addView(emptySampleBtn, smLp);
         return wrap;
     }
 
-    private LinearLayout buildBottomNav() {
-        bottomNav = new LinearLayout(this);
-        bottomNav.setOrientation(LinearLayout.HORIZONTAL);
-        bottomNav.setBackgroundColor(Theme.SURFACE);
-        bottomNav.setPadding(Theme.dp(this, 8), Theme.dp(this, 7),
-                Theme.dp(this, 8), Theme.dp(this, 10));
+    private LinearLayout buildFloatingDock() {
+        LinearLayout dock = new LinearLayout(this);
+        dock.setOrientation(LinearLayout.HORIZONTAL);
+        dock.setGravity(Gravity.CENTER_VERTICAL);
+        dock.setBackground(Theme.roundRect(this, Theme.SURFACE, Theme.BORDER, 1f, 32f));
+        dock.setElevation(Theme.dp(this, 10));
+        dock.setPadding(Theme.dp(this, 6), Theme.dp(this, 6),
+                Theme.dp(this, 6), Theme.dp(this, 6));
 
-        String[] names = {"Parties", "All Bills", "Sync & Lock"};
+        String[] names = {"Parties", "All Bills", "Settings"};
         Icons.Kind[] kinds = {Icons.Kind.USERS, Icons.Kind.DOC, Icons.Kind.SYNC};
 
         for (int i = 0; i < 3; i++) {
@@ -645,77 +1027,86 @@ public final class MainActivity extends Activity {
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER);
             item.setMinimumHeight(Theme.dp(this, 48));
-            item.setPadding(Theme.dp(this, 4), Theme.dp(this, 4),
-                    Theme.dp(this, 4), Theme.dp(this, 4));
+            item.setPadding(Theme.dp(this, 2), Theme.dp(this, 4),
+                    Theme.dp(this, 2), Theme.dp(this, 4));
             item.setBackground(Theme.ripple(this, Color.TRANSPARENT, Color.TRANSPARENT,
-                    0, 12, Color.parseColor("#120F172A")));
+                    0, 20, Color.parseColor("#141E2421")));
             item.setClickable(true);
             item.setFocusable(true);
             item.setOnClickListener(v -> switchTab(tabIdx));
 
-            FrameLayout icWrap = new FrameLayout(this);
             ImageView iv = new ImageView(this);
-            iv.setImageDrawable(Icons.create(this, kinds[i], Theme.TEXT_MUTED, 20, 2.0f));
-            icWrap.addView(iv, new FrameLayout.LayoutParams(
-                    Theme.dp(this, 20), Theme.dp(this, 20), Gravity.CENTER));
-            item.addView(icWrap, new LinearLayout.LayoutParams(
-                    Theme.dp(this, 56), Theme.dp(this, 30)));
+            iv.setImageDrawable(Icons.create(this, kinds[i], Theme.TEXT_MUTED, 19, 2.0f));
+            item.addView(iv, new LinearLayout.LayoutParams(
+                    Theme.dp(this, 19), Theme.dp(this, 19)));
 
-            TextView tv = Theme.makeText(this, names[i], 11.5f, Theme.TEXT_MUTED, true);
+            FitTextView tv = new FitTextView(this, 10.6f, 8.8f);
+            tv.setText(names[i]);
+            tv.setTextColor(Theme.TEXT_MUTED);
+            tv.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
+            tv.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tlp.topMargin = Theme.dp(this, 2);
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.topMargin = Theme.dp(this, 2.5f);
             item.addView(tv, tlp);
 
-            navIconWraps[i] = icWrap;
             navIcons[i] = iv;
             navLabels[i] = tv;
-            bottomNav.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            dock.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
-        return bottomNav;
-    }
 
-    private LinearLayout buildFab() {
-        LinearLayout fab = new LinearLayout(this);
-        fab.setOrientation(LinearLayout.HORIZONTAL);
-        fab.setGravity(Gravity.CENTER);
-        fab.setBackground(Theme.ripple(this, Theme.PRIMARY, Color.TRANSPARENT,
+        int screenWdp = Math.round(getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density);
+        String addLabel = screenWdp < 350 ? "Add" : "Add Challan";
+
+        LinearLayout addPill = new LinearLayout(this);
+        addPill.setOrientation(LinearLayout.HORIZONTAL);
+        addPill.setGravity(Gravity.CENTER);
+        addPill.setBackground(Theme.ripple(this, Theme.PRIMARY, Color.TRANSPARENT,
                 0, 99f, Color.parseColor("#33FFFFFF")));
-        fab.setElevation(Theme.dp(this, 8));
-        fab.setPadding(Theme.dp(this, 18), 0, Theme.dp(this, 20), 0);
-        fab.setClickable(true);
-        fab.setFocusable(true);
-        fab.setContentDescription("Add Pending Challan");
-        fab.setOnClickListener(v -> {
+        addPill.setPadding(Theme.dp(this, 13), 0, Theme.dp(this, 15), 0);
+        addPill.setClickable(true);
+        addPill.setFocusable(true);
+        addPill.setContentDescription("Add Pending Challan");
+        addPill.setOnClickListener(v -> {
             Theme.hapticTap(this);
             challanForm.show(null, null, null);
         });
 
         ImageView plus = new ImageView(this);
-        plus.setImageDrawable(Icons.create(this, Icons.Kind.PLUS, Color.WHITE, 18, 2.6f));
+        plus.setImageDrawable(Icons.create(this, Icons.Kind.PLUS, Color.WHITE, 15, 2.5f));
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
-                Theme.dp(this, 18), Theme.dp(this, 18));
-        pLp.rightMargin = Theme.dp(this, 7);
-        fab.addView(plus, pLp);
-        fab.addView(Theme.makeText(this, "Add Challan", 14f, Color.WHITE, true));
-        return fab;
+                Theme.dp(this, 15), Theme.dp(this, 15));
+        pLp.rightMargin = Theme.dp(this, 5);
+        addPill.addView(plus, pLp);
+
+        TextView addTxt = Theme.makeText(this, addLabel, 12.8f, Color.WHITE, true);
+        addTxt.setSingleLine(true);
+        addTxt.setEllipsize(TextUtils.TruncateAt.END);
+        addPill.addView(addTxt);
+
+        LinearLayout.LayoutParams apLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Theme.dp(this, 46));
+        apLp.leftMargin = Theme.dp(this, 4);
+        dock.addView(addPill, apLp);
+        return dock;
     }
 
     private LinearLayout buildToastBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackground(Theme.roundRect(this, Theme.PRIMARY, Color.parseColor("#33FFFFFF"), 1f, 14f));
-        bar.setElevation(Theme.dp(this, 10));
+        bar.setBackground(Theme.roundRect(this, Theme.INK_DARK, Color.parseColor("#2AFFFFFF"), 1f, 14f));
+        bar.setElevation(Theme.dp(this, 12));
         bar.setPadding(Theme.dp(this, 14), Theme.dp(this, 10),
                 Theme.dp(this, 12), Theme.dp(this, 10));
         bar.setVisibility(View.GONE);
 
-        toastText = Theme.makeText(this, "", 13f, Color.WHITE, true);
+        toastText = Theme.makeText(this, "", 12.8f, Color.WHITE, true);
         toastText.setMaxLines(2);
         bar.addView(toastText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        toastUndoBtn = Theme.makeSmallButton(this, "Undo", Theme.CASH_BRIGHT, Color.WHITE, Color.TRANSPARENT);
+        toastUndoBtn = Theme.makeSmallButton(this, "Undo", Theme.PRIMARY_2, Color.WHITE, Color.parseColor("#44FFFFFF"));
         toastUndoBtn.setMinHeight(Theme.dp(this, 30));
         toastUndoBtn.setVisibility(View.GONE);
         toastUndoBtn.setOnClickListener(v -> {
@@ -743,22 +1134,18 @@ public final class MainActivity extends Activity {
         toastText.setText(msg);
         toastUndoBtn.setVisibility(undo != null ? View.VISIBLE : View.GONE);
         toastBar.setVisibility(View.VISIBLE);
-        if (fabAdd != null && activeTab != TAB_SYNC) {
-            fabAdd.animate().alpha(0f).scaleX(0.9f).scaleY(0.9f).setDuration(120).withEndAction(() -> {
-                if (toastBar.getVisibility() == View.VISIBLE) fabAdd.setVisibility(View.GONE);
-            }).start();
-        }
         uiHandler.removeCallbacks(hideToastRunnable);
         uiHandler.postDelayed(hideToastRunnable, undo != null ? 8000L : 2600L);
     }
 
     private void hideToast() {
+        hideToast(true);
+    }
+
+    private void hideToast(boolean unused) {
+        uiHandler.removeCallbacks(hideToastRunnable);
         toastBar.setVisibility(View.GONE);
         lastUndo = null;
-        if (fabAdd != null && activeTab != TAB_SYNC && !pinOverlay.isShowing()) {
-            fabAdd.setVisibility(View.VISIBLE);
-            fabAdd.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150).start();
-        }
     }
 
     // ---- Navigation & Rendering ----
@@ -775,31 +1162,23 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) {
             boolean active = (i == activeTab);
             int color = active ? Theme.PRIMARY : Theme.TEXT_MUTED;
-            navIconWraps[i].setBackground(active
-                    ? Theme.roundRect(this, Color.parseColor("#E2E8F0"), Color.TRANSPARENT, 0, 99f)
-                    : null);
-            navIcons[i].setImageDrawable(Icons.create(this, kinds[i], color, 20, active ? 2.4f : 1.9f));
+            navIcons[i].setImageDrawable(Icons.create(this, kinds[i], color, 19, active ? 2.35f : 1.85f));
             navLabels[i].setTextColor(color);
         }
     }
 
     void renderAll() {
-        LedgerEngine.purgeExpiredBin(state, System.currentTimeMillis());
+        List<String> expired = LedgerEngine.purgeExpiredBin(state, System.currentTimeMillis());
+        if (!expired.isEmpty()) {
+            saveLocalStateOnlyAsync();
+            gcPhotosAsync();
+        }
         String todayIso = FormatUtils.todayLocalIso();
         List<Models.Bill> allOpen = LedgerEngine.getActiveBills(state);
         Models.Summary sum = LedgerEngine.computeSummary(allOpen, todayIso);
         if (sum.overdueCount == 0) overdueOnly = false;
 
         headerUi.renderHeader(activeTab, sum, state, allOpen.size(), typeFilter, overdueOnly);
-        if (activeTab == TAB_SYNC || toastBar.getVisibility() == View.VISIBLE || pinOverlay.isShowing()) {
-            fabAdd.setVisibility(View.GONE);
-        } else {
-            fabAdd.setAlpha(1f);
-            fabAdd.setScaleX(1f);
-            fabAdd.setScaleY(1f);
-            fabAdd.setVisibility(View.VISIBLE);
-        }
-
         updateNavStyles();
         headerUi.updateSortLabel(activeTab, partySortMode, billSortMode);
 
@@ -832,6 +1211,7 @@ public final class MainActivity extends Activity {
             billsListView.setVisibility(View.GONE);
             displayedParties = LedgerEngine.filterAndSortParties(
                     typedParties, letterFilter, searchQuery, overdueOnly, partySortMode);
+            headerUi.updateSectionCount(activeTab, displayedParties.size());
             partyAdapter.notifyDataSetChanged();
             if (displayedParties.isEmpty()) {
                 partiesListView.setVisibility(View.GONE);
@@ -844,6 +1224,7 @@ public final class MainActivity extends Activity {
             partiesListView.setVisibility(View.GONE);
             displayedBills = LedgerEngine.filterAndSortBills(
                     typedBills, letterFilter, searchQuery, overdueOnly, todayIso, billSortMode);
+            headerUi.updateSectionCount(activeTab, displayedBills.size());
             billAdapter.notifyDataSetChanged();
             if (displayedBills.isEmpty()) {
                 billsListView.setVisibility(View.GONE);
@@ -861,15 +1242,19 @@ public final class MainActivity extends Activity {
                 || !LedgerEngine.FILTER_ALL.equals(letterFilter)
                 || overdueOnly
                 || !LedgerEngine.FILTER_ALL.equals(typeFilter);
+        boolean completelyBlank = state.bills.isEmpty() && state.bin.isEmpty();
+
         if (zeroDataInType && !hasFilters) {
-            emptyTitle.setText("All caught up!");
-            emptySub.setText("No pending challans right now. Tap + Add Challan to log a slip "
-                    + "or import a snapshot in Sync & Lock.");
+            emptyTitle.setText("No pending challans");
+            emptySub.setText("Tap + Add Challan below to log your first slip,\n"
+                    + "or restore a backup / snapshot in Settings.");
             emptyCta.setVisibility(View.GONE);
+            emptySampleBtn.setVisibility(completelyBlank ? View.VISIBLE : View.GONE);
         } else {
             emptyTitle.setText("No matching challans");
             emptySub.setText("Try clearing your search, letter, or bill type filter.");
             emptyCta.setVisibility(View.VISIBLE);
+            emptySampleBtn.setVisibility(View.GONE);
         }
     }
 
@@ -880,6 +1265,10 @@ public final class MainActivity extends Activity {
 
         ScrollView content = SyncTabBuilder.build(this, state, partyCount, billCount, sizeBytes, photoCount,
                 new SyncTabBuilder.Callbacks() {
+                    @Override public void onChooseBackupFolder() { launchBackupFolderPicker(); }
+                    @Override public void onBackupNow() { runAutoBackupAsync(true); }
+                    @Override public void onRestoreFromBackupFolder() { restoreFromBackupFolder(); }
+                    @Override public void onDisableAutoBackup() { disableAutoBackup(); }
                     @Override public void onExportShare() { syncController.exportSnapshot(false); }
                     @Override public void onExportSaveFile() { syncController.exportSnapshot(true); }
                     @Override public void onImportSnapshot() { syncController.launchImportPicker(); }
@@ -895,25 +1284,38 @@ public final class MainActivity extends Activity {
                                     + " (" + FormatUtils.formatINR(restored.remaining()) + " due)", null);
                         }
                     }
+                    @Override public void onMarkBinItemTorn(Models.BinEntry entry) {
+                        if (entry == null || entry.bill == null) return;
+                        Models.UndoSnapshot undo = LedgerEngine.captureUndo(
+                                state, "Cleared #" + entry.bill.challanNo + " from bin");
+                        LedgerEngine.removeFromBin(state, entry.bill.id);
+                        saveLocalStateOnlyAsync();
+                        gcPhotosAsync();
+                        renderAll();
+                        Theme.hapticSuccess(MainActivity.this);
+                        showToast(undo.message, undo);
+                    }
                     @Override public void onEmptyBinNow() {
                         Sheets.showConfirmModal(
                                 MainActivity.this, state.flagSecure,
-                                "Empty Recovery Bin?",
-                                "Permanently delete all " + state.bin.size()
+                                "Clear Recovery Bin?",
+                                "Permanently remove all " + state.bin.size()
                                         + " settled bills and their slip photos from the 24h recovery bin? "
                                         + "This cannot be undone.",
-                                "Empty Now",
+                                "Clear Bin",
                                 Theme.DANGER,
                                 () -> {
                                     state.bin.clear();
-                                    saveStateAsync();
+                                    saveLocalStateOnlyAsync();
                                     gcPhotosAsync();
                                     renderAll();
-                                    showToast("Recovery bin permanently emptied", null);
+                                    showToast("Recovery bin cleared", null);
                                 },
                                 null
                         );
                     }
+                    @Override public void onLoadSampleData() { tryLoadSampleData(); }
+                    @Override public void onClearSampleData() { confirmClearDemo(); }
                     @Override public void onSetOrChangePin() {
                         isChangingPin = true;
                         setLockChromeVisible(true);
@@ -926,26 +1328,33 @@ public final class MainActivity extends Activity {
                         pinOverlay.showMode(PinLockView.Mode.VERIFY_CURRENT);
                     }
                     @Override public void onLockNow() { onLockButtonClicked(); }
+                    @Override public void onToggleBiometric(boolean enabled) {
+                        state.biometricEnabled = enabled;
+                        saveLocalStateOnlyAsync();
+                        showToast(enabled ? "Biometric unlock enabled" : "Biometric unlock disabled", null);
+                    }
                     @Override public void onToggleAutoLock(boolean enabled) {
                         state.autoLock = enabled;
-                        saveStateAsync();
+                        saveLocalStateOnlyAsync();
                     }
                     @Override public void onToggleFlagSecure(boolean enabled) {
                         state.flagSecure = enabled;
                         applyFlagSecure();
-                        saveStateAsync();
+                        saveLocalStateOnlyAsync();
                         showToast(enabled ? "Screenshots & Recents preview blocked"
                                 : "Screenshots & Recents preview allowed", null);
                     }
                     @Override public void onWipeAll() {
                         Sheets.showConfirmModal(
                                 MainActivity.this, state.flagSecure,
-                                "Wipe All Offline Data?",
-                                "Permanently deletes all parties, open challans, recovery bin, "
-                                        + "paper checklist, and stored slip photos from this phone.",
-                                "Wipe Everything",
+                                "Wipe App Data?",
+                                "Deletes all parties, open challans, recovery bin, and stored slip photos from this app. "
+                                        + "Your external Auto-Backup Folder file is left untouched.",
+                                "Wipe App Data",
                                 Theme.DANGER,
                                 () -> {
+                                    uiHandler.removeCallbacks(autoBackupRunnable);
+                                    autoBackupPending = false;
                                     state.bills.clear();
                                     state.bin.clear();
                                     state.paperQueue.clear();
@@ -953,10 +1362,10 @@ public final class MainActivity extends Activity {
                                     state.lastChallanNo = "";
                                     state.lastCashSerial = "";
                                     state.lastGstSerial = "";
-                                    ioPool.execute(() -> storage.wipeAllPhotos());
-                                    saveStateAsync();
+                                    runIo(() -> storage.wipeAllPhotos());
+                                    saveLocalStateOnlyAsync();
                                     renderAll();
-                                    showToast("All local data wiped", null);
+                                    showToast("App data wiped (external backup untouched)", null);
                                 },
                                 null
                         );
@@ -979,6 +1388,8 @@ public final class MainActivity extends Activity {
 
     private void lockNowInternal() {
         Sheets.dismissAllDialogs();
+        cancelBiometricPrompt();
+        biometricAutoTriedThisLock = false;
         appUnlocked = false;
         setLockChromeVisible(true);
         pinOverlay.showMode(PinLockView.Mode.UNLOCK);
@@ -1010,17 +1421,14 @@ public final class MainActivity extends Activity {
     }
 
     private final BillCardBuilder.BillActions billActions = new BillCardBuilder.BillActions() {
+        @Override public void onOpenDetail(Models.Bill bill) {
+            BillDetailSheet.show(MainActivity.this, MainActivity.this, bill.id);
+        }
         @Override public void onViewPhoto(Models.Bill bill) {
             PhotoLightbox.show(MainActivity.this, MainActivity.this, bill);
         }
-        @Override public void onEdit(Models.Bill bill) {
-            challanForm.show(null, null, bill.id);
-        }
-        @Override public void onPartPay(Models.Bill bill) {
-            PaymentSheets.showPayment(MainActivity.this, MainActivity.this, null, bill.id);
-        }
         @Override public void onSettle(Models.Bill bill) {
-            PaymentSheets.showSlideWipe(MainActivity.this, MainActivity.this, bill.id);
+            PaymentSheets.showBillSettlement(MainActivity.this, MainActivity.this, bill.id);
         }
     };
 

@@ -70,38 +70,47 @@ public final class PhotoProcessor {
 
     public static Bitmap loadThumbnail(File photoFile, int rotationDeg) {
         if (photoFile == null || !photoFile.exists()) return null;
-        int rot = normalizeRot(rotationDeg);
-        String key = photoFile.getName() + "@" + rot;
-        Bitmap cached = THUMB_CACHE.get(key);
-        if (cached != null && !cached.isRecycled()) return cached;
+        try {
+            int rot = normalizeRot(rotationDeg);
+            String key = photoFile.getName() + "@" + rot;
+            Bitmap cached = THUMB_CACHE.get(key);
+            if (cached != null && !cached.isRecycled()) return cached;
 
-        Bitmap raw = decodeBounded(photoFile, THUMB_PX * 2);
-        if (raw == null) return null;
-        Bitmap rotated = rotateIfNeeded(raw, rot);
-        if (rotated != raw) raw.recycle();
+            Bitmap raw = decodeBounded(photoFile, THUMB_PX * 2);
+            if (raw == null) return null;
+            Bitmap rotated = rotateIfNeeded(raw, rot);
+            if (rotated != raw) raw.recycle();
 
-        int w = rotated.getWidth();
-        int h = rotated.getHeight();
-        int size = Math.min(w, h);
-        int x = (w - size) / 2;
-        int y = (h - size) / 2;
-        Bitmap cropped = Bitmap.createBitmap(rotated, x, y, size, size);
-        if (cropped != rotated) rotated.recycle();
-        Bitmap scaled = Bitmap.createScaledBitmap(cropped, THUMB_PX, THUMB_PX, true);
-        if (scaled != cropped) cropped.recycle();
+            int w = rotated.getWidth();
+            int h = rotated.getHeight();
+            int size = Math.min(w, h);
+            if (size <= 0) { rotated.recycle(); return null; }
+            int x = (w - size) / 2;
+            int y = (h - size) / 2;
+            Bitmap cropped = Bitmap.createBitmap(rotated, x, y, size, size);
+            if (cropped != rotated) rotated.recycle();
+            Bitmap scaled = Bitmap.createScaledBitmap(cropped, THUMB_PX, THUMB_PX, true);
+            if (scaled != cropped) cropped.recycle();
 
-        THUMB_CACHE.put(key, scaled);
-        return scaled;
+            THUMB_CACHE.put(key, scaled);
+            return scaled;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     public static Bitmap loadFullBitmap(File photoFile, int rotationDeg) {
         if (photoFile == null || !photoFile.exists()) return null;
-        Bitmap raw = decodeBounded(photoFile, 1600);
-        if (raw == null) return null;
-        int rot = normalizeRot(rotationDeg);
-        Bitmap out = rotateIfNeeded(raw, rot);
-        if (out != raw) raw.recycle();
-        return out;
+        try {
+            Bitmap raw = decodeBounded(photoFile, 1600);
+            if (raw == null) return null;
+            int rot = normalizeRot(rotationDeg);
+            Bitmap out = rotateIfNeeded(raw, rot);
+            if (out != raw) raw.recycle();
+            return out;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     public static ProcessedPhoto processFromUri(Context ctx, Uri uri, boolean docMode, int extraRotation) throws Exception {
@@ -462,8 +471,9 @@ public final class PhotoProcessor {
         int idx = 0;
         while ((idx = svgText.indexOf("<text", idx)) >= 0) {
             int gt = svgText.indexOf('>', idx);
+            if (gt < 0) break;
             int end = svgText.indexOf("</text>", gt);
-            if (gt < 0 || end < 0) break;
+            if (end <= gt) break;
             String txt = svgText.substring(gt + 1, end).trim()
                     .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">");
             if (!txt.isEmpty()) lines.add(txt);

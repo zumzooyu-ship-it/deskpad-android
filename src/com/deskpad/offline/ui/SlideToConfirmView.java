@@ -60,7 +60,7 @@ public final class SlideToConfirmView extends View {
         borderPaint.setStrokeWidth(Math.max(2f, Theme.dp(context, 1.5f)));
         borderPaint.setColor(Theme.CASH_BORDER);
 
-        fillPaint.setColor(Color.parseColor("#38059669"));
+        fillPaint.setColor(Color.parseColor("#30143B2C"));
         thumbPaint.setColor(Theme.CASH);
 
         iconPaint.setColor(Color.WHITE);
@@ -119,6 +119,7 @@ public final class SlideToConfirmView extends View {
     protected void onDraw(Canvas c) {
         float w = getWidth();
         float h = getHeight();
+        if (w <= 0f || h <= 0f) return;
         float radius = h / 2f;
 
         trackRect.set(1f, 1f, w - 1f, h - 1f);
@@ -131,7 +132,7 @@ public final class SlideToConfirmView extends View {
         float thumbCenterX = thumbLeft + thumbSizePx / 2f;
         if (sliderEnabled && progress > 0.01f) {
             fillRect.set(1f, 1f, Math.min(w - 1f, thumbCenterX + thumbSizePx * 0.35f), h - 1f);
-            fillPaint.setColor(crossedThreshold ? Color.parseColor("#55059669") : Color.parseColor("#33059669"));
+            fillPaint.setColor(crossedThreshold ? Color.parseColor("#48143B2C") : Color.parseColor("#2A143B2C"));
             c.drawRoundRect(fillRect, radius, radius, fillPaint);
         }
 
@@ -144,7 +145,7 @@ public final class SlideToConfirmView extends View {
             textPaint.setColor(Theme.TEXT_LIGHT);
             c.drawText(idleLabel, w / 2f + Theme.dp(getContext(), 12), textY, textPaint);
         } else if (crossedThreshold) {
-            textPaint.setColor(Color.parseColor("#065F46"));
+            textPaint.setColor(Theme.PRIMARY);
             c.drawText(readyLabel, w / 2f - Theme.dp(getContext(), 14), textY, textPaint);
         } else {
             textPaint.setColor(Theme.CASH);

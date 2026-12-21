@@ -295,13 +295,20 @@ def main():
     size_kb = os.path.getsize(FINAL_APK) / 1024.0
     print(f"\nSUCCESS: {FINAL_APK} ({size_kb:.1f} KB)")
 
-    # Copy to /sdcard/Download/DeskPad.apk if writable
+    # Copy to /sdcard/Download/DeskPad.apk atomically when possible
     try:
-        os.makedirs(os.path.dirname(DOWNLOAD_APK), exist_ok=True)
-        shutil.copy2(FINAL_APK, DOWNLOAD_APK)
+        dl_dir = os.path.dirname(DOWNLOAD_APK)
+        os.makedirs(dl_dir, exist_ok=True)
+        tmp_dl = DOWNLOAD_APK + ".tmp"
+        shutil.copy2(FINAL_APK, tmp_dl)
+        os.replace(tmp_dl, DOWNLOAD_APK)
         print(f"COPIED:  {DOWNLOAD_APK}")
-    except Exception as e:
-        print(f"Note: could not copy to {DOWNLOAD_APK}: {e}")
+    except Exception:
+        try:
+            shutil.copy2(FINAL_APK, DOWNLOAD_APK)
+            print(f"COPIED:  {DOWNLOAD_APK}")
+        except Exception as e:
+            print(f"Note: could not copy to {DOWNLOAD_APK}: {e}")
 
 
 if __name__ == "__main__":

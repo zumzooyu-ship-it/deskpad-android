@@ -447,6 +447,20 @@ public final class LedgerEngine {
         return restored;
     }
 
+    /** Permanently removes one entry from the 24h Recovery Bin (e.g., once paper slip is torn). */
+    public static String removeFromBin(Models.AppState state, String billId) {
+        if (state == null || state.bin == null || billId == null) return null;
+        for (int i = 0; i < state.bin.size(); i++) {
+            Models.BinEntry e = state.bin.get(i);
+            if (e != null && e.bill != null && billId.equals(e.bill.id)) {
+                String photo = e.bill.photoFile;
+                state.bin.remove(i);
+                return photo;
+            }
+        }
+        return null;
+    }
+
     /** Purges entries older than 24h and returns photo filenames safe to delete from disk. */
     public static List<String> purgeExpiredBin(Models.AppState state, long nowMs) {
         List<String> orphanedPhotos = new ArrayList<>();

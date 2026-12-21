@@ -17,7 +17,6 @@ import com.deskpad.offline.core.LedgerEngine;
 import com.deskpad.offline.core.SnapshotCodec;
 import com.deskpad.offline.model.Models;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -43,15 +42,17 @@ final class SyncController {
 
     void exportSnapshot(final boolean saveToFile) {
         host.showToast("Preparing snapshot...", null);
-        host.getIoPool().execute(() -> {
+        // Deep-copy state on UI thread so background serialization never hits ConcurrentModificationException!
+        final Models.AppState snapCopy = host.getAppState().snapshotCopy();
+        host.runIo(() -> {
             try {
-                long now = System.currentTimeMillis();
-                Models.AppState state = host.getAppState();
-                String json = SnapshotCodec.encodeSnapshot(state, now, host.getStorage().createPhotoBridge());
+                final long now = System.currentTimeMillis();
+                String json = SnapshotCodec.encodeSnapshot(snapCopy, now, host.getStorage().createPhotoBridge());
                 String fileName = "ChallanDesk_" + FormatUtils.todayLocalIso() + ".json";
                 if (saveToFile) {
-                    pendingExportJson = json;
                     host.getUiHandler().post(() -> {
+                        if (!host.isAlive()) return;
+                        pendingExportJson = json;
                         try {
                             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                             intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -67,9 +68,10 @@ final class SyncController {
                 } else {
                     File out = host.getStorage().writeExportSnapshotToCache(fileName, json);
                     Uri shareUri = DeskPadFileProvider.uriForCacheSubfile("exports", out.getName());
-                    state.lastExportAt = now;
-                    host.getStorage().saveState(state);
                     host.getUiHandler().post(() -> {
+                        if (!host.isAlive()) return;
+                        host.getAppState().lastExportAt = now;
+                        host.saveStateAsync();
                         try {
                             Intent share = new Intent(Intent.ACTION_SEND);
                             share.setType("application/json");
@@ -87,8 +89,10 @@ final class SyncController {
                         }
                     });
                 }
-            } catch (Exception e) {
-                host.getUiHandler().post(() -> host.showToast("Export failed: " + e.getMessage(), null));
+            } catch (Throwable e) {
+                host.getUiHandler().post(() -> {
+                    if (host.isAlive()) host.showToast("Export failed", null);
+                });
             }
         });
     }
@@ -138,15 +142,19 @@ final class SyncController {
 
     void importFromUri(final Uri uri) {
         host.showToast("Reading snapshot...", null);
-        host.getIoPool().execute(() -> {
+        host.runIo(() -> {
             try (InputStream is = activity.getContentResolver().openInputStream(uri)) {
-                byte[] bytes = readLimitedBytes(is, MAX_IMPORT_BYTES);
+                byte[] bytes = MainActivity.readLimitedBytes(is, MAX_IMPORT_BYTES);
                 String json = new String(bytes, StandardCharsets.UTF_8);
+                if (json.startsWith("\uFEFF")) json = json.substring(1);
                 final SnapshotCodec.ParsedSnapshot parsed =
                         SnapshotCodec.decodeSnapshot(json, host.getStorage().createPhotoBridge());
-                host.getUiHandler().post(() -> openImportModeDialog(parsed));
-            } catch (Exception e) {
                 host.getUiHandler().post(() -> {
+                    if (host.isAlive()) openImportModeDialog(parsed);
+                });
+            } catch (Throwable e) {
+                host.getUiHandler().post(() -> {
+                    if (!host.isAlive()) return;
                     Theme.hapticError(activity);
                     host.showToast("Invalid or unreadable snapshot file", null);
                 });
@@ -158,26 +166,29 @@ final class SyncController {
         if (pendingExportJson == null || outUri == null) return;
         final String json = pendingExportJson;
         pendingExportJson = null;
-        host.getIoPool().execute(() -> {
+        host.runIo(() -> {
             try (OutputStream os = activity.getContentResolver().openOutputStream(outUri)) {
                 if (os == null) throw new IllegalStateException("Cannot write file");
                 os.write(json.getBytes(StandardCharsets.UTF_8));
                 os.flush();
-                Models.AppState state = host.getAppState();
-                state.lastExportAt = System.currentTimeMillis();
-                host.getStorage().saveState(state);
+                final long now = System.currentTimeMillis();
                 host.getUiHandler().post(() -> {
+                    if (!host.isAlive()) return;
+                    host.getAppState().lastExportAt = now;
+                    host.saveStateAsync();
                     host.renderAll();
                     Theme.hapticSuccess(activity);
                     host.showToast("Snapshot saved cleanly", null);
                 });
-            } catch (Exception e) {
-                host.getUiHandler().post(() -> host.showToast("Could not save snapshot", null));
+            } catch (Throwable e) {
+                host.getUiHandler().post(() -> {
+                    if (host.isAlive()) host.showToast("Could not save snapshot", null);
+                });
             }
         });
     }
 
-    private void openImportModeDialog(final SnapshotCodec.ParsedSnapshot parsed) {
+    void openImportModeDialog(final SnapshotCodec.ParsedSnapshot parsed) {
         final Models.AppState state = host.getAppState();
         LinearLayout root = Sheets.makeCenterContainer(activity);
         final Dialog d = Sheets.createCenterModal(activity, root, state.flagSecure);
@@ -188,7 +199,7 @@ final class SyncController {
                 activity,
                 "Import " + parsed.bills.size() + " Challans",
                 parsed.partyCount + " parties • " + parsed.photoCount + " slip photos",
-                v -> d.dismiss(),
+                v -> Sheets.safeDismiss(d),
                 null
         ));
 
@@ -261,7 +272,15 @@ final class SyncController {
         d.setOnDismissListener(dialog -> {
             if (!committed[0]) host.gcPhotosAsync();
         });
-        d.show();
+        Sheets.safeShow(activity, d);
+    }
+
+    String getPendingIncomingUri() {
+        return pendingIncomingJsonUri != null ? pendingIncomingJsonUri.toString() : null;
+    }
+
+    void restorePendingIncomingUri(String s) {
+        if (s != null && !s.isEmpty()) pendingIncomingJsonUri = Uri.parse(s);
     }
 
     private void executeReplaceAll(SnapshotCodec.ParsedSnapshot parsed) {
@@ -273,25 +292,5 @@ final class SyncController {
         host.renderAll();
         Theme.hapticSuccess(activity);
         host.showToast("Snapshot replaced (" + parsed.bills.size() + " bills)", null);
-    }
-
-    private static byte[] readLimitedBytes(InputStream is, int maxBytes) throws Exception {
-        if (is == null) return new byte[0];
-        try {
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[16 * 1024];
-            int total = 0;
-            int n;
-            while ((n = is.read(buf)) != -1) {
-                total += n;
-                if (total > maxBytes) {
-                    throw new IllegalArgumentException("File exceeds 50 MB limit");
-                }
-                baos.write(buf, 0, n);
-            }
-            return baos.toByteArray();
-        } finally {
-            try { is.close(); } catch (Exception ignored) {}
-        }
     }
 }

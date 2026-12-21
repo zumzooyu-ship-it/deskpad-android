@@ -23,12 +23,18 @@ import java.io.File;
 /**
  * Full-screen dark slip photo viewer with pinch-to-zoom, double-tap zoom, pan,
  * 90° rotate (persisted to bill), and Android 15 safe-area insets.
+ * IMPORTANT: setContentView(root) MUST happen BEFORE Window.getInsetsController()
+ * (fixes Android 11–15 NullPointerException crash when tapping a slip photo!).
  */
 final class PhotoLightbox {
     private PhotoLightbox() {}
 
     static void show(final Activity activity, final MainActivity host, final Models.Bill bill) {
-        if (bill.photoFile == null) return;
+        show(activity, host, bill, null);
+    }
+
+    static void show(final Activity activity, final MainActivity host, final Models.Bill bill, final Runnable onRotated) {
+        if (!host.isAlive() || bill == null || bill.photoFile == null) return;
         final File f = host.getStorage().getPhotoFile(bill.photoFile);
         if (f == null || !f.exists()) {
             host.showToast("Slip photo not found on device", null);
@@ -38,18 +44,6 @@ final class PhotoLightbox {
         final Models.AppState state = host.getAppState();
         final Dialog d = new Dialog(activity, R.style.FullscreenDarkDialog);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        Window w = d.getWindow();
-        if (w != null) {
-            if (state.flagSecure) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.view.WindowInsetsController ctrl = w.getInsetsController();
-                if (ctrl != null) {
-                    int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                    ctrl.setSystemBarsAppearance(0, mask);
-                }
-            }
-        }
 
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -58,43 +52,63 @@ final class PhotoLightbox {
         final LinearLayout top = new LinearLayout(activity);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(Theme.dp(activity, 16), host.getInsetTop() + Theme.dp(activity, 12),
-                Theme.dp(activity, 16), Theme.dp(activity, 12));
+        top.setPadding(
+                host.getInsetLeft() + Theme.dp(activity, 16),
+                host.getInsetTop() + Theme.dp(activity, 12),
+                host.getInsetRight() + Theme.dp(activity, 16),
+                Theme.dp(activity, 12)
+        );
 
         LinearLayout titleCol = new LinearLayout(activity);
         titleCol.setOrientation(LinearLayout.VERTICAL);
-        TextView t = Theme.makeText(activity,
-                "Challan #" + bill.challanNo + " • " + FormatUtils.formatINR(bill.remaining()),
-                15f, Color.WHITE, true);
+        FitTextView t = new FitTextView(activity, 15f, 11.5f);
+        t.setText("Challan #" + bill.challanNo + " • " + FormatUtils.formatINR(bill.remaining()));
+        t.setTextColor(Color.WHITE);
+        t.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
         Theme.applyTabular(t);
-        titleCol.addView(t);
+        titleCol.addView(t, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         titleCol.addView(Theme.makeText(activity,
                 bill.party + (bill.city.isEmpty() ? "" : " (" + bill.city + ")")
                         + " • " + FormatUtils.formatDateShort(bill.date),
                 12f, Theme.TEXT_LIGHT, false));
-        top.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tcLp.rightMargin = Theme.dp(activity, 10);
+        top.addView(titleCol, tcLp);
 
         TextView closeBtn = makeBtn(activity, "Close ✕");
-        closeBtn.setOnClickListener(v -> d.dismiss());
+        closeBtn.setOnClickListener(v -> Sheets.safeDismiss(d));
         top.addView(closeBtn);
         root.addView(top);
 
         final ZoomImageView zoomView = new ZoomImageView(activity);
         root.addView(zoomView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        final Runnable loadCurrent = () -> host.getIoPool().execute(() -> {
-            Bitmap bmp = PhotoProcessor.loadFullBitmap(f, bill.photoRotation);
+        final boolean[] alive = {true};
+        final Runnable loadCurrent = () -> host.runIo(() -> {
+            final Bitmap bmp = PhotoProcessor.loadFullBitmap(f, bill.photoRotation);
             host.getUiHandler().post(() -> {
-                if (bmp != null) zoomView.setImageBitmap(bmp);
+                if (!alive[0] || !host.isAlive() || !d.isShowing()) {
+                    if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+                    return;
+                }
+                if (bmp != null) {
+                    zoomView.setImageBitmap(bmp);
+                } else {
+                    host.showToast("Could not load slip photo", null);
+                }
             });
         });
-        loadCurrent.run();
 
         final LinearLayout botWrap = new LinearLayout(activity);
         botWrap.setOrientation(LinearLayout.VERTICAL);
         botWrap.setGravity(Gravity.CENTER_HORIZONTAL);
-        botWrap.setPadding(Theme.dp(activity, 12), Theme.dp(activity, 6),
-                Theme.dp(activity, 12), host.getInsetBottom() + Theme.dp(activity, 14));
+        botWrap.setPadding(
+                host.getInsetLeft() + Theme.dp(activity, 12),
+                Theme.dp(activity, 6),
+                host.getInsetRight() + Theme.dp(activity, 12),
+                host.getInsetBottom() + Theme.dp(activity, 14)
+        );
 
         TextView hint = Theme.makeText(activity, "Pinch or double-tap to zoom", 11f, Theme.TEXT_LIGHT, false);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
@@ -118,6 +132,7 @@ final class PhotoLightbox {
             bill.updatedAt = System.currentTimeMillis();
             host.saveStateAsync();
             loadCurrent.run();
+            if (onRotated != null) onRotated.run();
             host.renderAll();
         });
 
@@ -133,34 +148,68 @@ final class PhotoLightbox {
         root.addView(botWrap);
 
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            int tPad, bPad;
+            int lPad, rPad, tPad, bPad;
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets sys = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                lPad = sys.left;
+                rPad = sys.right;
                 tPad = sys.top;
                 bPad = sys.bottom;
             } else {
+                lPad = host.getInsetLeft();
+                rPad = host.getInsetRight();
                 tPad = host.getInsetTop();
                 bPad = host.getInsetBottom();
             }
-            top.setPadding(Theme.dp(activity, 16), tPad + Theme.dp(activity, 12),
-                    Theme.dp(activity, 16), Theme.dp(activity, 12));
-            botWrap.setPadding(Theme.dp(activity, 12), Theme.dp(activity, 6),
-                    Theme.dp(activity, 12), bPad + Theme.dp(activity, 14));
+            top.setPadding(lPad + Theme.dp(activity, 16), tPad + Theme.dp(activity, 12),
+                    rPad + Theme.dp(activity, 16), Theme.dp(activity, 12));
+            botWrap.setPadding(lPad + Theme.dp(activity, 12), Theme.dp(activity, 6),
+                    rPad + Theme.dp(activity, 12), bPad + Theme.dp(activity, 14));
             return insets;
         });
 
+        // Install content view FIRST so DecorView exists before touching WindowInsetsController!
         d.setContentView(root);
+        if (state.flagSecure && d.getWindow() != null) {
+            d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
+        d.setOnDismissListener(dialog -> {
+            alive[0] = false;
+            zoomView.setImageBitmap(null);
+        });
+        d.setOnShowListener(dialog -> {
+            applyDarkWindowChrome(d.getWindow(), state.flagSecure);
+            loadCurrent.run();
+        });
         Sheets.trackDialog(d);
-        d.show();
+        Sheets.safeShow(activity, d);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void applyDarkWindowChrome(Window w, boolean flagSecure) {
+        if (w == null) return;
+        try {
+            if (flagSecure) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            if (Build.VERSION.SDK_INT >= 30) {
+                if (w.peekDecorView() != null) {
+                    android.view.WindowInsetsController ctrl = w.getInsetsController();
+                    if (ctrl != null) {
+                        int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                        ctrl.setSystemBarsAppearance(0, mask);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static TextView makeBtn(Activity activity, String label) {
-        TextView b = Theme.makeText(activity, label, 12.5f, Color.WHITE, true);
+        TextView b = Theme.makeText(activity, label, 12.2f, Color.WHITE, true);
         b.setGravity(Gravity.CENTER);
         b.setMinHeight(Theme.dp(activity, 38));
-        b.setPadding(Theme.dp(activity, 13), Theme.dp(activity, 8),
-                Theme.dp(activity, 13), Theme.dp(activity, 8));
+        b.setPadding(Theme.dp(activity, 11), Theme.dp(activity, 8),
+                Theme.dp(activity, 11), Theme.dp(activity, 8));
         b.setBackground(Theme.ripple(
                 activity,
                 Color.parseColor("#24FFFFFF"),

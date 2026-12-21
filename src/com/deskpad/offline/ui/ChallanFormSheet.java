@@ -79,17 +79,18 @@ final class ChallanFormSheet {
         final String[] selectedDate = {editing != null ? editing.date : FormatUtils.todayLocalIso()};
         final boolean[] autoChallanTouched = {editing != null};
 
-        LinearLayout root = Sheets.makeSheetContainer(activity);
+        final Sheets.SwipeDismissLayout root = Sheets.makeSheetContainer(activity);
         final Dialog d = Sheets.createBottomSheet(activity, root, state.flagSecure);
-        d.setCanceledOnTouchOutside(false);
+        d.setCanceledOnTouchOutside(true);
 
-        root.addView(Sheets.makeHeader(
+        LinearLayout header = Sheets.makeHeader(
                 activity,
                 editing != null ? "Edit Challan #" + editing.challanNo : "Add Pending Challan",
                 editing != null ? "Update details or replace slip photo" : "Fast counter entry • stays offline",
-                v -> d.dismiss(),
+                v -> Sheets.safeDismiss(d),
                 null
-        ));
+        );
+        root.addView(header);
 
         int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.80f);
         Sheets.MaxHeightScrollView scroll = new Sheets.MaxHeightScrollView(activity, maxH);
@@ -335,8 +336,7 @@ final class ChallanFormSheet {
             voidBtn.setOnClickListener(v -> Sheets.showConfirmModal(
                     activity, state.flagSecure,
                     "Remove Challan #" + editing.challanNo + "?",
-                    "Removes this mistaken entry to the 24-hour Recovery Bin without marking it paid "
-                            + "or adding it to your Paper Tear-Off Checklist.",
+                    "Removes this mistaken entry to the 24-hour Recovery Bin without marking it paid.",
                     "Remove Entry",
                     Theme.DANGER,
                     () -> {
@@ -344,7 +344,7 @@ final class ChallanFormSheet {
                                 state, editing.id, System.currentTimeMillis());
                         if (undo != null) {
                             host.saveStateAsync();
-                            d.dismiss();
+                            Sheets.safeDismiss(d);
                             host.renderAll();
                             host.showToast(undo.message, undo);
                         }
@@ -357,6 +357,7 @@ final class ChallanFormSheet {
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.setSwipeTargets(header, scroll);
         d.setOnDismissListener(dialog -> {
             activePhotoPreviewImg = null;
             activePhotoSizeLabel = null;
@@ -364,7 +365,7 @@ final class ChallanFormSheet {
             pendingRawPhotoBytes = null;
             pendingCompressedBytes = null;
         });
-        d.show();
+        Sheets.safeShow(activity, d);
     }
 
     private View buildPhotoBox(final Models.Bill editing) {
@@ -474,10 +475,10 @@ final class ChallanFormSheet {
             if (f != null && f.exists()) {
                 final int rot = pendingPhotoRotation;
                 final long fLen = f.length();
-                host.getIoPool().execute(() -> {
+                host.runIo(() -> {
                     Bitmap bmp = PhotoProcessor.loadFullBitmap(f, rot);
                     host.getUiHandler().post(() -> {
-                        if (bmp != null && activePhotoPreviewImg == pImg) {
+                        if (bmp != null && host.isAlive() && activePhotoPreviewImg == pImg) {
                             pImg.setImageBitmap(bmp);
                             pSize.setText("Saved: " + FormatUtils.formatBytes(fLen));
                             pWrap.setVisibility(View.VISIBLE);
@@ -613,7 +614,9 @@ final class ChallanFormSheet {
                 + challanNo + " (" + FormatUtils.formatINR(amount) + ")", null);
 
         if (keepOpenForNext) {
-            host.getUiHandler().postDelayed(() -> show(null, null, null), 100);
+            host.getUiHandler().postDelayed(() -> {
+                if (host.isAlive()) show(null, null, null);
+            }, 100);
         }
     }
 
@@ -648,21 +651,34 @@ final class ChallanFormSheet {
         }
     }
 
+    String getCameraTempPath() {
+        return currentCameraTempFile != null ? currentCameraTempFile.getAbsolutePath() : null;
+    }
+
+    void restoreCameraTempPath(String path) {
+        if (path != null && !path.isEmpty()) currentCameraTempFile = new File(path);
+    }
+
     void handleCameraResult() {
         if (currentCameraTempFile == null || !currentCameraTempFile.exists()) return;
         final File camFile = currentCameraTempFile;
+        currentCameraTempFile = null;
         if (camFile.length() == 0L) {
             camFile.delete();
             host.showToast("No photo captured — try again", null);
             return;
         }
-        host.getIoPool().execute(() -> {
+        host.runIo(() -> {
             try (InputStream is = new FileInputStream(camFile)) {
-                pendingRawPhotoBytes = PhotoProcessor.readAllBytes(is);
-                pendingPhotoRemoved = false;
-                pendingPhotoRotation = 0;
+                byte[] bytes = MainActivity.readLimitedBytes(is, 25 * 1024 * 1024);
                 camFile.delete();
-                host.getUiHandler().post(this::reprocessPendingPhotoIfAny);
+                host.getUiHandler().post(() -> {
+                    if (!host.isAlive()) return;
+                    pendingRawPhotoBytes = bytes;
+                    pendingPhotoRemoved = false;
+                    pendingPhotoRotation = 0;
+                    reprocessPendingPhotoIfAny();
+                });
             } catch (Exception e) {
                 host.getUiHandler().post(() -> host.showToast("Failed to read captured photo", null));
             }
@@ -671,12 +687,16 @@ final class ChallanFormSheet {
 
     void handleGalleryResult(final Uri imgUri) {
         if (imgUri == null) return;
-        host.getIoPool().execute(() -> {
+        host.runIo(() -> {
             try (InputStream is = activity.getContentResolver().openInputStream(imgUri)) {
-                pendingRawPhotoBytes = PhotoProcessor.readAllBytes(is);
-                pendingPhotoRemoved = false;
-                pendingPhotoRotation = 0;
-                host.getUiHandler().post(this::reprocessPendingPhotoIfAny);
+                byte[] bytes = MainActivity.readLimitedBytes(is, 25 * 1024 * 1024);
+                host.getUiHandler().post(() -> {
+                    if (!host.isAlive()) return;
+                    pendingRawPhotoBytes = bytes;
+                    pendingPhotoRemoved = false;
+                    pendingPhotoRotation = 0;
+                    reprocessPendingPhotoIfAny();
+                });
             } catch (Exception e) {
                 host.getUiHandler().post(() -> host.showToast("Failed to read selected photo", null));
             }
@@ -693,32 +713,37 @@ final class ChallanFormSheet {
         final TextView pSize = activePhotoSizeLabel;
         final boolean docMode = activeDocMode;
         final int rot = pendingPhotoRotation;
+        final byte[] rawSnapshot = pendingRawPhotoBytes;
+        final String existingSnapshot = pendingExistingPhotoFile;
         pSize.setText("Compressing photo...");
         pWrap.setVisibility(View.VISIBLE);
 
-        host.getIoPool().execute(() -> {
+        host.runIo(() -> {
             try {
-                if (pendingRawPhotoBytes == null && pendingExistingPhotoFile != null && !pendingPhotoRemoved) {
-                    File existing = host.getStorage().getPhotoFile(pendingExistingPhotoFile);
+                byte[] src = rawSnapshot;
+                if (src == null && existingSnapshot != null) {
+                    File existing = host.getStorage().getPhotoFile(existingSnapshot);
                     if (existing != null && existing.exists()) {
                         try (InputStream is = new FileInputStream(existing)) {
-                            pendingRawPhotoBytes = PhotoProcessor.readAllBytes(is);
+                            src = MainActivity.readLimitedBytes(is, 25 * 1024 * 1024);
                         }
                     }
                 }
-                if (pendingRawPhotoBytes == null) return;
-                PhotoProcessor.ProcessedPhoto pp = PhotoProcessor.processFromBytes(pendingRawPhotoBytes, docMode, rot);
-                pendingCompressedBytes = pp.jpegBytes;
+                if (src == null || src.length == 0) return;
+                final byte[] loadedSrc = src;
+                PhotoProcessor.ProcessedPhoto pp = PhotoProcessor.processFromBytes(loadedSrc, docMode, rot);
                 final Bitmap previewBmp = BitmapFactory.decodeByteArray(pp.jpegBytes, 0, pp.jpegBytes.length);
                 final String label = "Compressed: " + FormatUtils.formatBytes(pp.jpegBytes.length);
                 host.getUiHandler().post(() -> {
-                    if (activePhotoPreviewImg == pImg && previewBmp != null) {
+                    if (host.isAlive() && activePhotoPreviewImg == pImg && previewBmp != null) {
+                        pendingRawPhotoBytes = loadedSrc;
+                        pendingCompressedBytes = pp.jpegBytes;
                         pImg.setImageBitmap(previewBmp);
                         pSize.setText(label);
                         pWrap.setVisibility(View.VISIBLE);
                     }
                 });
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 host.getUiHandler().post(() -> host.showToast("Could not process photo", null));
             }
         });
@@ -738,13 +763,14 @@ final class ChallanFormSheet {
                 cal.set(Integer.parseInt(p[0]), Integer.parseInt(p[1]) - 1, Integer.parseInt(p[2]));
             }
         } catch (Exception ignored) {}
-        new DatePickerDialog(
+        DatePickerDialog dp = new DatePickerDialog(
                 activity,
                 (view, year, month, dayOfMonth) -> cb.onPicked(FormatUtils.formatIso(year, month + 1, dayOfMonth)),
                 cal.get(Calendar.YEAR),
                 cal.get(Calendar.MONTH),
                 cal.get(Calendar.DAY_OF_MONTH)
-        ).show();
+        );
+        Sheets.safeShow(activity, dp);
     }
 
     private interface DatePicked { void onPicked(String iso); }

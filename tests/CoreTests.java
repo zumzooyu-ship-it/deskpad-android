@@ -278,6 +278,82 @@ public final class CoreTests {
         assertEq("void restored exact prevPaid", 1000.0, voidRestored.paid);
         assertEq("void restored rem", 4000.0, voidRestored.remaining());
 
+        // 16. v2.2.0 hardening: fresh flagSecure default, snapshotCopy isolation, PIN lockout roundtrip
+        Models.AppState freshSt = new Models.AppState();
+        assertTrue("fresh flagSecure default true", freshSt.flagSecure);
+        assertEq("fresh pinFailedAttempts 0", 0, freshSt.pinFailedAttempts);
+        assertEq("fresh pinLockoutUntilMs 0", 0L, freshSt.pinLockoutUntilMs);
+        assertTrue("decode empty state defaults flagSecure true", SnapshotCodec.decodeState("{}").flagSecure);
+
+        Models.AppState origSt = new Models.AppState();
+        origSt.bills.add(bill("c1", "Copy Co", "Indore", "77", "2026-12-18", 4000, 500, "CASH", 100L));
+        Models.BinEntry be = new Models.BinEntry();
+        be.bill = bill("cb1", "Bin Co", "Pune", "78", "2026-12-10", 2000, 2000, "GST", 90L);
+        be.deletedAt = 500L;
+        origSt.bin.add(be);
+        Models.PaperQueueItem pq = new Models.PaperQueueItem();
+        pq.id = "pq1"; pq.challanNo = "78"; pq.party = "Bin Co"; pq.amount = 2000;
+        origSt.paperQueue.add(pq);
+        origSt.pinFailedAttempts = 6;
+        origSt.pinLockoutUntilMs = 123456789L;
+
+        Models.AppState copySt = origSt.snapshotCopy();
+        origSt.bills.get(0).party = "Mutated";
+        origSt.bills.clear();
+        origSt.bin.get(0).bill.party = "Mutated Bin";
+        origSt.bin.clear();
+        origSt.paperQueue.get(0).party = "Mutated PQ";
+        origSt.paperQueue.clear();
+        assertEq("copy bills isolated count", 1, copySt.bills.size());
+        assertEq("copy bill field isolated", "Copy Co", copySt.bills.get(0).party);
+        assertEq("copy bin isolated", "Bin Co", copySt.bin.get(0).bill.party);
+        assertEq("copy pq isolated", "Bin Co", copySt.paperQueue.get(0).party);
+        assertEq("copy lockout attempts", 6, copySt.pinFailedAttempts);
+        assertEq("copy lockout until", 123456789L, copySt.pinLockoutUntilMs);
+
+        // Lockout fields persist in local state JSON, excluded from portable snapshot
+        Models.AppState lockRt = SnapshotCodec.decodeState(SnapshotCodec.encodeState(copySt));
+        assertEq("state pinFailedAttempts rt", 6, lockRt.pinFailedAttempts);
+        assertEq("state pinLockoutUntilMs rt", 123456789L, lockRt.pinLockoutUntilMs);
+        String portableSnap = SnapshotCodec.encodeSnapshot(copySt, 5000L, bridge);
+        assertTrue("portable snapshot excludes pinFailedAttempts", !portableSnap.contains("pinFailedAttempts"));
+        assertTrue("portable snapshot excludes pinLockoutUntilMs", !portableSnap.contains("pinLockoutUntilMs"));
+
+        // 17. v2.3.0: removeFromBin (unified 24h recovery bin tear-off check) & settle without duplicate queue
+        Models.AppState v23St = new Models.AppState();
+        Models.Bill sBill = bill("s99", "Ledger Co", "Surat", "901", "2026-12-19", 9000, 0, "CASH", 10L);
+        sBill.photoFile = "s99.jpg";
+        v23St.bills.add(sBill);
+        Models.UndoSnapshot uNoPq = LedgerEngine.settleSingleBill(v23St, "s99", false, 1000L);
+        assertTrue("settle without paper queue ok", uNoPq != null);
+        assertEq("no duplicate paper queue created", 0, v23St.paperQueue.size());
+        assertEq("bill moved to 24h bin", 1, v23St.bin.size());
+        String removedPhoto = LedgerEngine.removeFromBin(v23St, "s99");
+        assertEq("removeFromBin returns photo", "s99.jpg", removedPhoto);
+        assertEq("bin empty after tear-off clear", 0, v23St.bin.size());
+        LedgerEngine.restoreUndo(v23St, uNoPq);
+        assertEq("undo brings bill back", 1, v23St.bills.size());
+        assertEq("undo clears bin", 0, v23St.bin.size());
+
+        // 18. v2.4.0: biometricEnabled & persistent external auto-backup folder fields
+        Models.AppState v24St = new Models.AppState();
+        v24St.biometricEnabled = true;
+        v24St.backupTreeUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FDeskPadBackup";
+        v24St.backupFolderLabel = "Download/DeskPadBackup";
+        v24St.lastAutoBackupAt = 987654321L;
+        Models.AppState v24Copy = v24St.snapshotCopy();
+        assertTrue("copy biometricEnabled", v24Copy.biometricEnabled);
+        assertEq("copy backupFolderLabel", "Download/DeskPadBackup", v24Copy.backupFolderLabel);
+        assertEq("copy lastAutoBackupAt", 987654321L, v24Copy.lastAutoBackupAt);
+        Models.AppState v24Rt = SnapshotCodec.decodeState(SnapshotCodec.encodeState(v24St));
+        assertTrue("state biometricEnabled rt", v24Rt.biometricEnabled);
+        assertEq("state backupTreeUri rt", v24St.backupTreeUri, v24Rt.backupTreeUri);
+        assertEq("state backupFolderLabel rt", "Download/DeskPadBackup", v24Rt.backupFolderLabel);
+        assertEq("state lastAutoBackupAt rt", 987654321L, v24Rt.lastAutoBackupAt);
+        String v24Snap = SnapshotCodec.encodeSnapshot(v24St, 5000L, bridge);
+        assertTrue("portable snapshot excludes biometricEnabled", !v24Snap.contains("biometricEnabled"));
+        assertTrue("portable snapshot excludes backupTreeUri", !v24Snap.contains("backupTreeUri"));
+
         System.out.println("Tests passed=" + passed + ", failed=" + failed);
         if (failed > 0) System.exit(1);
     }

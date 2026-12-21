@@ -17,7 +17,7 @@ public final class Icons {
     private Icons() {}
 
     public enum Kind {
-        DOC, LOCK, CHECKLIST, SEARCH, PLUS, USERS, SYNC, EDIT,
+        DOC, BOOK, CASH_NOTE, LOCK, FINGERPRINT, FOLDER, CHECKLIST, SEARCH, PLUS, USERS, SYNC, EDIT,
         CLOSE, CAMERA, GALLERY, SHARE, DOWNLOAD, UPLOAD, TRASH,
         ROTATE, ZOOM_IN, ZOOM_OUT, CHECK, ARROW_RIGHT, CHEVRON_RIGHT
     }
@@ -79,12 +79,46 @@ public final class Icons {
                     canvas.drawLine(8, 17, 14, 17, p);
                     break;
                 }
+                case BOOK: {
+                    canvas.drawRoundRect(new RectF(4.5f, 3, 19.5f, 21), 2f, 2f, p);
+                    canvas.drawLine(8, 3, 8, 21, p);
+                    canvas.drawLine(11.5f, 8.5f, 16.5f, 8.5f, p);
+                    canvas.drawLine(11.5f, 12.5f, 16.5f, 12.5f, p);
+                    break;
+                }
+                case CASH_NOTE: {
+                    canvas.drawRoundRect(new RectF(2.5f, 6.5f, 21.5f, 17.5f), 2f, 2f, p);
+                    canvas.drawCircle(12, 12, 2.6f, p);
+                    canvas.drawCircle(6, 12, 0.8f, fill);
+                    canvas.drawCircle(18, 12, 0.8f, fill);
+                    break;
+                }
                 case LOCK: {
                     canvas.drawRoundRect(new RectF(4, 11, 20, 21), 2.5f, 2.5f, p);
                     canvas.drawArc(new RectF(7.5f, 3.5f, 16.5f, 12.5f), 180, 180, false, p);
                     canvas.drawLine(7.5f, 8, 7.5f, 11, p);
                     canvas.drawLine(16.5f, 8, 16.5f, 11, p);
                     canvas.drawCircle(12, 16, 1.1f, fill);
+                    break;
+                }
+                case FINGERPRINT: {
+                    canvas.drawArc(new RectF(4.5f, 3.5f, 19.5f, 18.5f), 195, 150, false, p);
+                    canvas.drawArc(new RectF(6.5f, 6f, 17.5f, 18f), 190, 165, false, p);
+                    canvas.drawArc(new RectF(8.8f, 8.6f, 15.2f, 16.8f), 185, 175, false, p);
+                    canvas.drawLine(12, 11.5f, 12, 16.8f, p);
+                    canvas.drawArc(new RectF(7.2f, 12.5f, 13.8f, 21f), 15, 105, false, p);
+                    canvas.drawArc(new RectF(10.5f, 11f, 16.8f, 20.5f), -10, 95, false, p);
+                    break;
+                }
+                case FOLDER: {
+                    Path fol = new Path();
+                    fol.moveTo(3, 7); fol.quadTo(3, 5, 5, 5);
+                    fol.lineTo(9.5f, 5); fol.lineTo(11.5f, 7.5f);
+                    fol.lineTo(19, 7.5f); fol.quadTo(21, 7.5f, 21, 9.5f);
+                    fol.lineTo(21, 17.5f); fol.quadTo(21, 19.5f, 19, 19.5f);
+                    fol.lineTo(5, 19.5f); fol.quadTo(3, 19.5f, 3, 17.5f);
+                    fol.close();
+                    canvas.drawPath(fol, p);
                     break;
                 }
                 case CHECKLIST: {

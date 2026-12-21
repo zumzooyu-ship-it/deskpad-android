@@ -161,16 +161,47 @@ public final class Models {
         public String pinHash = "";
         public String pinSalt = "";
         public boolean autoLock = true;
-        public boolean flagSecure = false;
+        public boolean flagSecure = true; // default ON for fresh installs (toggleable in Settings)
         public boolean defaultDocMode = true;
+        public boolean biometricEnabled = false;
+        public String backupTreeUri = "";
+        public String backupFolderLabel = "";
+        public long lastAutoBackupAt = 0L;
         public boolean isDemo = false;
         public long lastExportAt = 0L;
         public String lastChallanNo = "";
         public String lastCashSerial = "";
         public String lastGstSerial = "";
+        public int pinFailedAttempts = 0;
+        public long pinLockoutUntilMs = 0L;
 
         public boolean hasPin() {
             return pinHash != null && !pinHash.isEmpty() && pinSalt != null && !pinSalt.isEmpty();
+        }
+
+        /** Deep copy for thread-safe background saving, GC, and snapshot export. */
+        public AppState snapshotCopy() {
+            AppState c = new AppState();
+            c.bills = copyBills();
+            c.bin = copyBin();
+            c.paperQueue = copyPaperQueue();
+            c.pinHash = pinHash;
+            c.pinSalt = pinSalt;
+            c.autoLock = autoLock;
+            c.flagSecure = flagSecure;
+            c.defaultDocMode = defaultDocMode;
+            c.biometricEnabled = biometricEnabled;
+            c.backupTreeUri = backupTreeUri;
+            c.backupFolderLabel = backupFolderLabel;
+            c.lastAutoBackupAt = lastAutoBackupAt;
+            c.isDemo = isDemo;
+            c.lastExportAt = lastExportAt;
+            c.lastChallanNo = lastChallanNo;
+            c.lastCashSerial = lastCashSerial;
+            c.lastGstSerial = lastGstSerial;
+            c.pinFailedAttempts = pinFailedAttempts;
+            c.pinLockoutUntilMs = pinLockoutUntilMs;
+            return c;
         }
 
         public List<Bill> copyBills() {

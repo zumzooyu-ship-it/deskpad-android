@@ -5,11 +5,16 @@ import android.content.Context;
 import android.graphics.Color;
 import android.os.Build;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -82,6 +87,24 @@ public final class Sheets {
         }
     }
 
+    public static void safeShow(Context ctx, Dialog d) {
+        if (d == null) return;
+        if (ctx instanceof android.app.Activity) {
+            android.app.Activity a = (android.app.Activity) ctx;
+            if (a.isFinishing() || a.isDestroyed()) return;
+        }
+        try {
+            d.show();
+        } catch (Throwable ignored) {}
+    }
+
+    public static void safeDismiss(Dialog d) {
+        if (d == null) return;
+        try {
+            if (d.isShowing()) d.dismiss();
+        } catch (Throwable ignored) {}
+    }
+
     @SuppressWarnings("deprecation")
     public static Dialog createBottomSheet(Context ctx, View content, boolean secureFlag) {
         Dialog d = new Dialog(ctx, R.style.BottomSheetDialog);
@@ -101,26 +124,192 @@ public final class Sheets {
             if (secureFlag) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
 
-        // Apply navigation bar & IME keyboard insets cleanly so Save/Slider stay above keyboard!
+        // Apply left/right/bottom safe-area & IME keyboard insets so Save/Slider stay visible!
         final int origL = content.getPaddingLeft();
         final int origT = content.getPaddingTop();
         final int origR = content.getPaddingRight();
         final int origB = content.getPaddingBottom();
         content.setOnApplyWindowInsetsListener((v, insets) -> {
-            int bottom;
+            int left = 0, right = 0, bottom;
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets sys = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout());
+                left = sys.left;
+                right = sys.right;
                 bottom = sys.bottom;
             } else {
                 bottom = insets.getSystemWindowInsetBottom();
             }
-            v.setPadding(origL, origT, origR, origB + bottom);
+            v.setPadding(origL + left, origT, origR + right, origB + bottom);
             return insets;
         });
         content.requestApplyInsets();
+        if (content instanceof SwipeDismissLayout) {
+            ((SwipeDismissLayout) content).bindDialog(d);
+        }
         trackDialog(d);
         return d;
+    }
+
+    /**
+     * Bottom-sheet root container supporting smooth native swipe-down-to-dismiss gesture.
+     * Drags smoothly from the top header/handle anytime, or from the body when the inner
+     * ScrollView is scrolled to top (scrollY <= 0). Respects child disallowIntercept (e.g. sliders).
+     */
+    public static final class SwipeDismissLayout extends LinearLayout {
+        private Dialog boundDialog;
+        private View headerView;
+        private ScrollView bodyScroll;
+        private final int touchSlop;
+        private final float dismissVelocityPx;
+
+        private float downX = 0f;
+        private float downY = 0f;
+        private boolean tracking = false;
+        private boolean dragging = false;
+        private boolean dismissing = false;
+        private VelocityTracker velocityTracker;
+
+        public SwipeDismissLayout(Context ctx) {
+            super(ctx);
+            this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+            this.dismissVelocityPx = Theme.dp(ctx, 900);
+        }
+
+        public void bindDialog(Dialog d) {
+            this.boundDialog = d;
+        }
+
+        public void setSwipeTargets(View header, ScrollView scroll) {
+            this.headerView = header;
+            this.bodyScroll = scroll;
+        }
+
+        private boolean canStartDragAt(float y) {
+            if (headerView != null && y <= headerView.getBottom() + Theme.dp(getContext(), 12)) {
+                return true;
+            }
+            if (bodyScroll != null) {
+                return bodyScroll.getScrollY() <= 0;
+            }
+            return true;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (dismissing || boundDialog == null) return false;
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = ev.getRawX();
+                    downY = ev.getRawY();
+                    dragging = false;
+                    tracking = canStartDragAt(ev.getY());
+                    if (velocityTracker != null) { velocityTracker.recycle(); velocityTracker = null; }
+                    if (tracking) {
+                        velocityTracker = VelocityTracker.obtain();
+                        velocityTracker.addMovement(ev);
+                    }
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!tracking) return false;
+                    if (velocityTracker != null) velocityTracker.addMovement(ev);
+                    float dx = ev.getRawX() - downX;
+                    float dy = ev.getRawY() - downY;
+                    if (dy > touchSlop && dy > Math.abs(dx) * 1.4f && canStartDragAt(ev.getY())) {
+                        dragging = true;
+                        downY = ev.getRawY();
+                        return true;
+                    }
+                    if (dy < -touchSlop || Math.abs(dx) > touchSlop * 1.5f) {
+                        tracking = false;
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    tracking = false;
+                    dragging = false;
+                    if (velocityTracker != null) { velocityTracker.recycle(); velocityTracker = null; }
+                    break;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (dismissing || boundDialog == null) return false;
+            if (!dragging && ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                downX = ev.getRawX();
+                downY = ev.getRawY();
+                tracking = canStartDragAt(ev.getY());
+                if (tracking) {
+                    if (velocityTracker != null) velocityTracker.recycle();
+                    velocityTracker = VelocityTracker.obtain();
+                    velocityTracker.addMovement(ev);
+                }
+                return true;
+            }
+            if (!tracking && !dragging) return super.onTouchEvent(ev);
+            if (velocityTracker != null) velocityTracker.addMovement(ev);
+
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE: {
+                    float dy = ev.getRawY() - downY;
+                    if (!dragging && dy > touchSlop) {
+                        dragging = true;
+                        downY = ev.getRawY();
+                        dy = 0f;
+                    }
+                    if (dragging) {
+                        float clamped = Math.max(0f, dy);
+                        setTranslationY(clamped);
+                        setDimFraction(clamped);
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    float dy = Math.max(0f, ev.getRawY() - downY);
+                    float vy = 0f;
+                    if (velocityTracker != null) {
+                        velocityTracker.computeCurrentVelocity(1000);
+                        vy = velocityTracker.getYVelocity();
+                        velocityTracker.recycle();
+                        velocityTracker = null;
+                    }
+                    tracking = false;
+                    boolean wasDragging = dragging;
+                    dragging = false;
+                    float threshold = Math.min(Theme.dp(getContext(), 110), Math.max(Theme.dp(getContext(), 80), getHeight() * 0.24f));
+                    if (wasDragging && ev.getActionMasked() == MotionEvent.ACTION_UP
+                            && (dy > threshold || (dy > Theme.dp(getContext(), 28) && vy > dismissVelocityPx))) {
+                        dismissing = true;
+                        animate()
+                                .translationY(Math.max(getHeight(), Theme.dp(getContext(), 420)))
+                                .setDuration(175)
+                                .setInterpolator(new AccelerateInterpolator())
+                                .withEndAction(() -> safeDismiss(boundDialog))
+                                .start();
+                    } else {
+                        animate()
+                                .translationY(0f)
+                                .setDuration(190)
+                                .setInterpolator(new DecelerateInterpolator())
+                                .setUpdateListener(a -> setDimFraction(getTranslationY()))
+                                .start();
+                    }
+                    return true;
+                }
+            }
+            return super.onTouchEvent(ev);
+        }
+
+        private void setDimFraction(float transY) {
+            if (boundDialog == null || boundDialog.getWindow() == null || getHeight() <= 0) return;
+            float frac = Math.max(0f, Math.min(1f, transY / getHeight()));
+            try {
+                boundDialog.getWindow().setDimAmount(0.45f * (1f - frac));
+            } catch (Throwable ignored) {}
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -147,8 +336,8 @@ public final class Sheets {
         return d;
     }
 
-    public static LinearLayout makeSheetContainer(Context ctx) {
-        LinearLayout root = new LinearLayout(ctx);
+    public static SwipeDismissLayout makeSheetContainer(Context ctx) {
+        SwipeDismissLayout root = new SwipeDismissLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(Theme.topRoundRect(ctx, Theme.SURFACE, 24));
         return root;
@@ -304,6 +493,6 @@ public final class Sheets {
         d.setOnDismissListener(dialog -> {
             if (!confirmed[0] && onCancel != null) onCancel.run();
         });
-        d.show();
+        safeShow(ctx, d);
     }
 }

@@ -4,7 +4,6 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -24,103 +23,147 @@ import java.io.File;
 import java.util.concurrent.ExecutorService;
 
 /**
- * Clean card builders for Party rows and Bill rows (used in All Bills & Party Detail).
- * Bill cards feature a dedicated full-width 42dp action button row (Edit / Part Pay / Settle)
- * for effortless single-thumb tapping at a busy shop counter.
+ * Calm, clutter-free Warm Paper Ledger card builders for Parties and Bills.
+ *  - Party cards: Party Name + Total ₹ / City • N Challans + Aging pill (plus subtle split only when mixed/partial).
+ *  - Bill cards: Tap card body for details & edit; ONE clean Settle button on the card (Part Pay lives inside Settle sheet).
  */
 public final class BillCardBuilder {
     private BillCardBuilder() {}
 
     public interface BillActions {
+        void onOpenDetail(Models.Bill bill);
         void onViewPhoto(Models.Bill bill);
-        void onEdit(Models.Bill bill);
-        void onPartPay(Models.Bill bill);
         void onSettle(Models.Bill bill);
+    }
+
+    /** Exact aging pill styling matching the warm paper ledger palette. */
+    static TextView makeAgingPill(Context ctx, int days) {
+        String text;
+        int fg, bg;
+        if (days >= LedgerEngine.OVERDUE_DAYS) {
+            text = days + " Days Overdue";
+            fg = Color.WHITE;
+            bg = Theme.DANGER;
+        } else if (days >= 15) {
+            text = days + " Days";
+            fg = Theme.WARN_TEXT;
+            bg = Theme.WARN_BG;
+        } else if (days <= 0) {
+            text = "Today";
+            fg = Theme.SAGE_TEXT;
+            bg = Theme.SAGE_BG;
+        } else {
+            text = days + (days == 1 ? " Day" : " Days");
+            fg = Theme.SAGE_TEXT;
+            bg = Theme.SAGE_BG;
+        }
+        TextView tv = Theme.makeText(ctx, text, 11f, fg, true);
+        Theme.applyTabular(tv);
+        tv.setSingleLine(true);
+        tv.setPadding(Theme.dp(ctx, 9), Theme.dp(ctx, 3.5f), Theme.dp(ctx, 9), Theme.dp(ctx, 3.5f));
+        tv.setBackground(Theme.roundRect(ctx, bg, Color.TRANSPARENT, 0f, 7f));
+        return tv;
+    }
+
+    /** Solid mini Cash/GST badge with crisp vector icon matching the hero pills. */
+    static LinearLayout makeSolidTypeBadge(Context ctx, boolean isGst) {
+        LinearLayout pill = new LinearLayout(ctx);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        int bg = isGst ? Theme.GST : Theme.CASH;
+        pill.setBackground(Theme.roundRect(ctx, bg, Color.TRANSPARENT, 0f, 6f));
+        pill.setPadding(Theme.dp(ctx, 6.5f), Theme.dp(ctx, 2.5f), Theme.dp(ctx, 7f), Theme.dp(ctx, 2.5f));
+
+        ImageView ic = new ImageView(ctx);
+        ic.setImageDrawable(Icons.create(ctx, isGst ? Icons.Kind.DOC : Icons.Kind.CASH_NOTE, Color.WHITE, 11, 2.0f));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Theme.dp(ctx, 11), Theme.dp(ctx, 11));
+        ilp.rightMargin = Theme.dp(ctx, 4);
+        pill.addView(ic, ilp);
+
+        TextView tv = Theme.makeText(ctx, isGst ? "GST" : "Cash", 10.5f, Color.WHITE, true);
+        tv.setSingleLine(true);
+        pill.addView(tv);
+        return pill;
     }
 
     public static View buildPartyCard(Context ctx, Models.PartyGroup p, View.OnClickListener onClick) {
         LinearLayout outer = new LinearLayout(ctx);
         outer.setOrientation(LinearLayout.VERTICAL);
-        outer.setPadding(Theme.dp(ctx, 16), Theme.dp(ctx, 5), Theme.dp(ctx, 16), Theme.dp(ctx, 5));
+        outer.setPadding(Theme.dp(ctx, 16), Theme.dp(ctx, 4.5f), Theme.dp(ctx, 16), Theme.dp(ctx, 4.5f));
 
         LinearLayout card = new LinearLayout(ctx);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Theme.cardRipple(ctx));
-        card.setElevation(Theme.dp(ctx, 1));
-        card.setPadding(Theme.dp(ctx, 13), Theme.dp(ctx, 13), Theme.dp(ctx, 11), Theme.dp(ctx, 13));
+        card.setPadding(Theme.dp(ctx, 15), Theme.dp(ctx, 14), Theme.dp(ctx, 15), Theme.dp(ctx, 14));
         card.setClickable(true);
         card.setFocusable(true);
         card.setOnClickListener(onClick);
 
-        // Avatar
-        String initial = p.party.isEmpty() ? "?" : p.party.substring(0, 1).toUpperCase();
-        TextView avatar = Theme.makeText(ctx, initial, 16f, Theme.PRIMARY, true);
-        avatar.setGravity(Gravity.CENTER);
-        avatar.setBackground(Theme.roundRect(ctx, Theme.SURFACE_2, Theme.BORDER, 1f, 12f));
-        LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(Theme.dp(ctx, 42), Theme.dp(ctx, 42));
-        avLp.rightMargin = Theme.dp(ctx, 12);
-        card.addView(avatar, avLp);
+        // Row 1: Party Name | Total ₹
+        LinearLayout r1 = new LinearLayout(ctx);
+        r1.setOrientation(LinearLayout.HORIZONTAL);
+        r1.setGravity(Gravity.CENTER_VERTICAL);
 
-        // Info column
-        LinearLayout info = new LinearLayout(ctx);
-        info.setOrientation(LinearLayout.VERTICAL);
-
-        TextView name = Theme.makeText(ctx, p.party, 15.2f, Theme.TEXT, true);
+        TextView name = Theme.makeText(ctx, p.party, 15.8f, Theme.TEXT, true);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
-        info.addView(name);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nlp.rightMargin = Theme.dp(ctx, 10);
+        r1.addView(name, nlp);
 
-        TextView city = Theme.makeText(ctx, p.city.isEmpty() ? "No city" : p.city, 12.5f, Theme.TEXT_MUTED, false);
-        city.setSingleLine(true);
-        city.setEllipsize(TextUtils.TruncateAt.END);
-        info.addView(city);
-
-        FlowBadges badges = new FlowBadges(ctx);
-        if (p.cashTotal > 0.004) {
-            badges.add(Theme.makeBadge(ctx, "Cash " + FormatUtils.formatINR(p.cashTotal), Theme.CASH, Theme.CASH_BG, Theme.CASH_BORDER, true));
-        }
-        if (p.gstTotal > 0.004) {
-            badges.add(Theme.makeBadge(ctx, "GST " + FormatUtils.formatINR(p.gstTotal), Theme.GST, Theme.GST_BG, Theme.GST_BORDER, true));
-        }
-        if (p.hasPartial) {
-            badges.add(Theme.makeBadge(ctx, "Partial", Theme.WARN, Theme.WARN_BG, Theme.WARN_BORDER, false));
-        }
-        if (p.oldestAgeDays >= LedgerEngine.OVERDUE_DAYS) {
-            badges.add(Theme.makeBadge(ctx, p.oldestAgeDays + "d old", Theme.DANGER, Theme.DANGER_BG, Theme.DANGER_BORDER, true));
-        }
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bLp.topMargin = Theme.dp(ctx, 6);
-        info.addView(badges, bLp);
-
-        card.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        // Amount column
-        LinearLayout right = new LinearLayout(ctx);
-        right.setOrientation(LinearLayout.VERTICAL);
-        right.setGravity(Gravity.END);
-        right.setPadding(Theme.dp(ctx, 10), 0, Theme.dp(ctx, 4), 0);
-
-        TextView amt = Theme.makeText(ctx, FormatUtils.formatINR(p.total), 16.5f, Theme.TEXT, true);
+        FitTextView amt = new FitTextView(ctx, 16.5f, 12.5f);
+        amt.setText(FormatUtils.formatINR(p.total));
+        amt.setTextColor(Theme.TEXT);
+        amt.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
+        amt.setGravity(Gravity.END);
         Theme.applyTabular(amt);
-        amt.setSingleLine(true);
-        right.addView(amt);
+        r1.addView(amt, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(r1);
+
+        // Row 2: City • N Challans | Aging Pill
+        LinearLayout r2 = new LinearLayout(ctx);
+        r2.setOrientation(LinearLayout.HORIZONTAL);
+        r2.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r2Lp.topMargin = Theme.dp(ctx, 6);
 
         int count = p.bills.size();
-        TextView cnt = Theme.makeText(ctx, count + (count == 1 ? " challan" : " challans"), 11.5f, Theme.TEXT_MUTED, false);
-        Theme.applyTabular(cnt);
-        cnt.setSingleLine(true);
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cLp.topMargin = Theme.dp(ctx, 2);
-        right.addView(cnt, cLp);
-        card.addView(right);
+        String subText = (p.city.isEmpty() ? "No city" : p.city)
+                + "  •  " + count + (count == 1 ? " Challan" : " Challans");
+        TextView sub = Theme.makeText(ctx, subText, 12.6f, Theme.TEXT_MUTED, false);
+        Theme.applyTabular(sub);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.rightMargin = Theme.dp(ctx, 8);
+        r2.addView(sub, slp);
 
-        // Subtle chevron signaling card opens detail view
-        ImageView chev = new ImageView(ctx);
-        chev.setImageDrawable(Icons.create(ctx, Icons.Kind.CHEVRON_RIGHT, Theme.TEXT_LIGHT, 16, 2.2f));
-        card.addView(chev, new LinearLayout.LayoutParams(Theme.dp(ctx, 16), Theme.dp(ctx, 16)));
+        r2.addView(makeAgingPill(ctx, p.oldestAgeDays));
+        card.addView(r2, r2Lp);
+
+        // Optional subtle split line ONLY when mixed Cash+GST or partial payment exists
+        boolean mixed = (p.cashTotal > 0.004 && p.gstTotal > 0.004);
+        if (mixed || p.hasPartial) {
+            FlowBadges splitRow = new FlowBadges(ctx);
+            if (p.cashTotal > 0.004) {
+                splitRow.add(Theme.makeBadge(ctx, "Cash " + FormatUtils.formatINR(p.cashTotal),
+                        Theme.CASH, Theme.CASH_BG, Theme.CASH_BORDER, true));
+            }
+            if (p.gstTotal > 0.004) {
+                splitRow.add(Theme.makeBadge(ctx, "GST " + FormatUtils.formatINR(p.gstTotal),
+                        Theme.GST, Theme.GST_BG, Theme.GST_BORDER, true));
+            }
+            if (p.hasPartial) {
+                splitRow.add(Theme.makeBadge(ctx, "Partial",
+                        Theme.WARN_TEXT, Theme.WARN_BG, Theme.WARN_BORDER, false));
+            }
+            LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            srLp.topMargin = Theme.dp(ctx, 8);
+            card.addView(splitRow, srLp);
+        }
 
         outer.addView(card, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -141,18 +184,20 @@ public final class BillCardBuilder {
         LinearLayout outer = new LinearLayout(ctx);
         outer.setOrientation(LinearLayout.VERTICAL);
         if (withOuterPadding) {
-            outer.setPadding(Theme.dp(ctx, 16), Theme.dp(ctx, 5), Theme.dp(ctx, 16), Theme.dp(ctx, 6));
+            outer.setPadding(Theme.dp(ctx, 16), Theme.dp(ctx, 4.5f), Theme.dp(ctx, 16), Theme.dp(ctx, 5));
         } else {
-            outer.setPadding(0, Theme.dp(ctx, 5), 0, Theme.dp(ctx, 6));
+            outer.setPadding(0, Theme.dp(ctx, 4.5f), 0, Theme.dp(ctx, 5));
         }
 
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Theme.roundRect(ctx, Theme.SURFACE, Theme.BORDER, 1f, 16f));
-        card.setElevation(Theme.dp(ctx, 1));
-        card.setPadding(Theme.dp(ctx, 14), Theme.dp(ctx, 13), Theme.dp(ctx, 14), Theme.dp(ctx, 13));
+        card.setBackground(Theme.cardRipple(ctx));
+        card.setPadding(Theme.dp(ctx, 14), Theme.dp(ctx, 13), Theme.dp(ctx, 14), Theme.dp(ctx, 12));
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setOnClickListener(v -> actions.onOpenDetail(b));
 
-        // Top row: metadata left + amount right
+        // Top row: #serial + type + date | Remaining ₹
         LinearLayout top = new LinearLayout(ctx);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.TOP);
@@ -162,35 +207,23 @@ public final class BillCardBuilder {
 
         FlowBadges meta = new FlowBadges(ctx);
         TextView challanBadge = Theme.makeBadge(ctx, "#" + b.challanNo, Theme.TEXT, Theme.SURFACE_2, Theme.BORDER, true);
-        challanBadge.setTextSize(12.2f);
+        challanBadge.setTextSize(11.8f);
         meta.add(challanBadge);
-
-        if (b.isGst()) {
-            meta.add(Theme.makeBadge(ctx, "GST", Theme.GST, Theme.GST_BG, Theme.GST_BORDER, false));
-        } else {
-            meta.add(Theme.makeBadge(ctx, "Cash", Theme.CASH, Theme.CASH_BG, Theme.CASH_BORDER, false));
-        }
+        meta.add(makeSolidTypeBadge(ctx, b.isGst()));
 
         String dateStr = FormatUtils.formatDateShort(b.date);
         if (!dateStr.isEmpty()) {
-            TextView dt = Theme.makeText(ctx, dateStr, 12f, Theme.TEXT_MUTED, false);
+            TextView dt = Theme.makeText(ctx, dateStr, 11.8f, Theme.TEXT_MUTED, false);
             Theme.applyTabular(dt);
             dt.setPadding(Theme.dp(ctx, 2), Theme.dp(ctx, 3), Theme.dp(ctx, 2), 0);
             meta.add(dt);
-        }
-
-        int days = FormatUtils.ageDaysFrom(b.date, todayIso);
-        if (days >= LedgerEngine.OVERDUE_DAYS) {
-            meta.add(Theme.makeBadge(ctx, days + "d old", Theme.DANGER, Theme.DANGER_BG, Theme.DANGER_BORDER, true));
-        } else if (days > 0) {
-            meta.add(Theme.makeBadge(ctx, days + "d", Theme.TEXT_MUTED, Theme.SURFACE_2, Theme.BORDER, true));
         }
         left.addView(meta);
 
         if (showParty) {
             String pLine = b.city.isEmpty() ? b.party : (b.party + " • " + b.city);
-            TextView partyTv = Theme.makeText(ctx, pLine, 14.5f, Theme.TEXT, true);
-            partyTv.setMaxLines(2);
+            TextView partyTv = Theme.makeText(ctx, pLine, 14.8f, Theme.TEXT, true);
+            partyTv.setMaxLines(1);
             partyTv.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -199,12 +232,12 @@ public final class BillCardBuilder {
         }
 
         if (b.note != null && !b.note.trim().isEmpty()) {
-            TextView noteTv = Theme.makeText(ctx, b.note.trim(), 12.8f, Theme.TEXT_MUTED, false);
-            noteTv.setMaxLines(2);
+            TextView noteTv = Theme.makeText(ctx, b.note.trim(), 12.5f, Theme.TEXT_MUTED, false);
+            noteTv.setMaxLines(1);
             noteTv.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            nlp.topMargin = Theme.dp(ctx, 4);
+            nlp.topMargin = Theme.dp(ctx, 3);
             left.addView(noteTv, nlp);
         }
 
@@ -214,21 +247,25 @@ public final class BillCardBuilder {
         LinearLayout amtCol = new LinearLayout(ctx);
         amtCol.setOrientation(LinearLayout.VERTICAL);
         amtCol.setGravity(Gravity.END);
-        amtCol.setPadding(Theme.dp(ctx, 10), 0, 0, 0);
+        amtCol.setPadding(Theme.dp(ctx, 8), 0, 0, 0);
 
-        TextView remTv = Theme.makeText(ctx, FormatUtils.formatINR(b.remaining()), 17.5f, Theme.TEXT, true);
+        FitTextView remTv = new FitTextView(ctx, 16.8f, 12.5f);
+        remTv.setText(FormatUtils.formatINR(b.remaining()));
+        remTv.setTextColor(Theme.TEXT);
+        remTv.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
+        remTv.setGravity(Gravity.END);
         Theme.applyTabular(remTv);
-        remTv.setSingleLine(true);
-        amtCol.addView(remTv);
+        amtCol.addView(remTv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         if (b.paid > 0.004) {
-            TextView origTv = Theme.makeText(ctx, FormatUtils.formatINR(b.amount), 11.8f, Theme.TEXT_MUTED, false);
+            TextView origTv = Theme.makeText(ctx, FormatUtils.formatINR(b.amount), 11.2f, Theme.TEXT_MUTED, false);
             Theme.applyTabular(origTv);
             origTv.setPaintFlags(origTv.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
             origTv.setSingleLine(true);
             amtCol.addView(origTv);
 
-            TextView paidTv = Theme.makeText(ctx, "Paid " + FormatUtils.formatINR(b.paid), 11.5f, Theme.WARN, true);
+            TextView paidTv = Theme.makeText(ctx, "Paid " + FormatUtils.formatINR(b.paid), 11f, Theme.WARN_TEXT, true);
             Theme.applyTabular(paidTv);
             paidTv.setSingleLine(true);
             amtCol.addView(paidTv);
@@ -236,15 +273,15 @@ public final class BillCardBuilder {
         top.addView(amtCol);
         card.addView(top);
 
-        // Optional crisp slip photo row (only shown when a slip photo is attached — zero clutter otherwise!)
+        // Optional crisp slip photo chip (tap thumbnail directly to open zoomable lightbox!)
         File pFile = b.photoFile != null ? storage.getPhotoFile(b.photoFile) : null;
         if (pFile != null && pFile.exists()) {
             LinearLayout chip = new LinearLayout(ctx);
             chip.setOrientation(LinearLayout.HORIZONTAL);
             chip.setGravity(Gravity.CENTER_VERTICAL);
-            chip.setBackground(Theme.ripple(ctx, Theme.SURFACE_2, Theme.BORDER, 1f, 10f, Color.parseColor("#180F172A")));
-            chip.setPadding(Theme.dp(ctx, 7), Theme.dp(ctx, 6), Theme.dp(ctx, 10), Theme.dp(ctx, 6));
-            chip.setMinimumHeight(Theme.dp(ctx, 40));
+            chip.setBackground(Theme.ripple(ctx, Theme.SURFACE_2, Theme.BORDER, 1f, 9f, Color.parseColor("#141E2421")));
+            chip.setPadding(Theme.dp(ctx, 6), Theme.dp(ctx, 5), Theme.dp(ctx, 10), Theme.dp(ctx, 5));
+            chip.setMinimumHeight(Theme.dp(ctx, 36));
             chip.setClickable(true);
             chip.setFocusable(true);
             chip.setOnClickListener(v -> actions.onViewPhoto(b));
@@ -255,88 +292,69 @@ public final class BillCardBuilder {
             thumb.setClipToOutline(true);
             final String tagKey = pFile.getName() + "@" + b.photoRotation;
             thumb.setTag(tagKey);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(Theme.dp(ctx, 28), Theme.dp(ctx, 28));
-            tlp.rightMargin = Theme.dp(ctx, 9);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(Theme.dp(ctx, 26), Theme.dp(ctx, 26));
+            tlp.rightMargin = Theme.dp(ctx, 8);
             chip.addView(thumb, tlp);
 
-            TextView slipLbl = Theme.makeText(ctx, "View Slip Photo", 12.5f, Theme.TEXT, true);
+            TextView slipLbl = Theme.makeText(ctx, "Slip Photo", 12f, Theme.TEXT, true);
             slipLbl.setSingleLine(true);
             chip.addView(slipLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             ImageView zIc = new ImageView(ctx);
-            zIc.setImageDrawable(Icons.create(ctx, Icons.Kind.ZOOM_IN, Theme.TEXT_MUTED, 15, 2.0f));
-            chip.addView(zIc, new LinearLayout.LayoutParams(Theme.dp(ctx, 15), Theme.dp(ctx, 15)));
+            zIc.setImageDrawable(Icons.create(ctx, Icons.Kind.ZOOM_IN, Theme.TEXT_MUTED, 14, 2.0f));
+            chip.addView(zIc, new LinearLayout.LayoutParams(Theme.dp(ctx, 14), Theme.dp(ctx, 14)));
 
             LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            chLp.topMargin = Theme.dp(ctx, 10);
+            chLp.topMargin = Theme.dp(ctx, 9);
             card.addView(chip, chLp);
 
             final int rot = b.photoRotation;
-            ioPool.execute(() -> {
-                final Bitmap bmp = PhotoProcessor.loadThumbnail(pFile, rot);
-                if (bmp != null) {
-                    uiHandler.post(() -> {
-                        if (tagKey.equals(thumb.getTag())) thumb.setImageBitmap(bmp);
-                    });
-                }
-            });
+            try {
+                ioPool.execute(() -> {
+                    final Bitmap bmp = PhotoProcessor.loadThumbnail(pFile, rot);
+                    if (bmp != null) {
+                        uiHandler.post(() -> {
+                            if (tagKey.equals(thumb.getTag()) && !bmp.isRecycled()) {
+                                thumb.setImageBitmap(bmp);
+                            }
+                        });
+                    }
+                });
+            } catch (Throwable ignored) {}
         }
 
-        // Dashed divider
-        View dash = new View(ctx);
-        GradientDrawable dashGd = new GradientDrawable();
-        dashGd.setShape(GradientDrawable.LINE);
-        dashGd.setStroke(Theme.dp(ctx, 1), Theme.BORDER, Theme.dp(ctx, 4), Theme.dp(ctx, 4));
-        dash.setBackground(dashGd);
-        dash.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(ctx, 2));
-        dlp.topMargin = Theme.dp(ctx, 11);
-        dlp.bottomMargin = Theme.dp(ctx, 10);
-        card.addView(dash, dlp);
+        // Single clean footer row: Aging pill (left) + ONE crisp Settle pill (right)!
+        // (Tap anywhere on the card for full details & Edit; Part Pay lives right inside Settle!)
+        LinearLayout foot = new LinearLayout(ctx);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fLp.topMargin = Theme.dp(ctx, 10);
 
-        // Dedicated full-width 42dp action button row (easy thumb targets — zero mis-taps!)
-        LinearLayout btns = new LinearLayout(ctx);
-        btns.setOrientation(LinearLayout.HORIZONTAL);
-        btns.setGravity(Gravity.CENTER_VERTICAL);
+        int days = FormatUtils.ageDaysFrom(b.date, todayIso);
+        LinearLayout leftMeta = new LinearLayout(ctx);
+        leftMeta.setOrientation(LinearLayout.HORIZONTAL);
+        leftMeta.setGravity(Gravity.CENTER_VERTICAL);
+        leftMeta.addView(makeAgingPill(ctx, days));
+        foot.addView(leftMeta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView editBtn = makeCardActionBtn(ctx, "Edit", Theme.SURFACE_2, Theme.TEXT_MUTED, Theme.BORDER_STRONG);
-        editBtn.setOnClickListener(v -> actions.onEdit(b));
-        LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f);
-        eLp.rightMargin = Theme.dp(ctx, 8);
-        btns.addView(editBtn, eLp);
-
-        TextView partBtn = makeCardActionBtn(ctx, "Part Pay", Theme.WARN_BG, Theme.WARN, Theme.WARN_BORDER);
-        partBtn.setOnClickListener(v -> actions.onPartPay(b));
-        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f);
-        ppLp.rightMargin = Theme.dp(ctx, 8);
-        btns.addView(partBtn, ppLp);
-
-        TextView settleBtn = makeCardActionBtn(ctx, "Settle", Theme.CASH, Color.WHITE, Color.TRANSPARENT);
+        TextView settleBtn = Theme.makeText(ctx, "Settle", 12.8f, Color.WHITE, true);
+        settleBtn.setGravity(Gravity.CENTER);
+        settleBtn.setMinHeight(Theme.dp(ctx, 36));
+        settleBtn.setPadding(Theme.dp(ctx, 20), Theme.dp(ctx, 7), Theme.dp(ctx, 20), Theme.dp(ctx, 7));
+        settleBtn.setBackground(Theme.ripple(ctx, Theme.PRIMARY, Color.TRANSPARENT, 0f, 99f,
+                Color.parseColor("#33FFFFFF")));
+        settleBtn.setClickable(true);
+        settleBtn.setFocusable(true);
         settleBtn.setOnClickListener(v -> actions.onSettle(b));
-        btns.addView(settleBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));
+        foot.addView(settleBtn);
 
-        card.addView(btns, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(foot, fLp);
         outer.addView(card, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return outer;
-    }
-
-    private static TextView makeCardActionBtn(Context ctx, String label, int bgColor, int textColor, int strokeColor) {
-        TextView btn = Theme.makeText(ctx, label, 13.2f, textColor, true);
-        btn.setGravity(Gravity.CENTER);
-        btn.setMinHeight(Theme.dp(ctx, 42));
-        btn.setPadding(Theme.dp(ctx, 8), Theme.dp(ctx, 9), Theme.dp(ctx, 8), Theme.dp(ctx, 9));
-        int rip = (Color.luminance(bgColor) < 0.45f)
-                ? Color.parseColor("#33FFFFFF")
-                : Color.parseColor("#180F172A");
-        btn.setBackground(Theme.ripple(ctx, bgColor, strokeColor, strokeColor == Color.TRANSPARENT ? 0f : 1f, 11f, rip));
-        btn.setClickable(true);
-        btn.setFocusable(true);
-        btn.setSingleLine(true);
-        btn.setEllipsize(TextUtils.TruncateAt.END);
-        return btn;
     }
 
     /** Lightweight wrapping badge row (prevents horizontal overflow on narrow 320dp phones!). */
@@ -346,7 +364,7 @@ public final class BillCardBuilder {
 
         public FlowBadges(Context ctx) {
             super(ctx);
-            this.hGap = Theme.dp(ctx, 5);
+            this.hGap = Theme.dp(ctx, 6);
             this.vGap = Theme.dp(ctx, 5);
         }
 

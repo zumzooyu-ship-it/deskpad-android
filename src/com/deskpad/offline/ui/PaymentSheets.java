@@ -8,8 +8,8 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -22,23 +22,220 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Payment & Settlement modals (both require Slide-to-Confirm to prevent accidental wipes):
- *  - Receive Payment / Part Pay (FIFO allocation preview + 25%/50%/Full chips + excess guard)
- *  - Single-Bill Settle & Wipe
+ * Payment & Settlement bottom sheets (all require Slide-to-Confirm, support swipe-down-to-close):
+ *  - showBillSettlement: unified Full Settle + Part Pay sheet for a single challan
+ *  - showPayment: party-level FIFO Receive Payment sheet (Cash or GST scope)
+ * Settled bills go into the single 24-hour Recovery Bin (no duplicate checklist).
  */
 final class PaymentSheets {
     private PaymentSheets() {}
 
-    static void showPayment(
-            final Activity activity,
-            final MainActivity host,
-            final String partyKey,
-            final String singleBillId
-    ) {
+    /** Unified single-bill Settle sheet with a crisp Full Settle vs Part Pay toggle inside. */
+    static void showBillSettlement(final Activity activity, final MainActivity host, final String billId) {
         final Models.AppState state = host.getAppState();
-        List<Models.Bill> scopeBillsAll = singleBillId != null
-                ? singletonIfFound(LedgerEngine.findBill(state, singleBillId))
-                : LedgerEngine.getPartyBillsFifo(state, partyKey, null);
+        final Models.Bill b = LedgerEngine.findBill(state, billId);
+        if (b == null || b.remaining() <= 0.004) return;
+
+        final boolean[] isPartMode = {false};
+
+        final Sheets.SwipeDismissLayout root = Sheets.makeSheetContainer(activity);
+        final Dialog d = Sheets.createBottomSheet(activity, root, state.flagSecure);
+        d.setCanceledOnTouchOutside(true);
+
+        LinearLayout header = Sheets.makeHeader(
+                activity,
+                "Settle Challan #" + b.challanNo,
+                b.party + (b.city.isEmpty() ? "" : " • " + b.city),
+                v -> Sheets.safeDismiss(d),
+                null
+        );
+        root.addView(header);
+
+        int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.80f);
+        Sheets.MaxHeightScrollView scroll = new Sheets.MaxHeightScrollView(activity, maxH);
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(Theme.dp(activity, 18), Theme.dp(activity, 14),
+                Theme.dp(activity, 18), Theme.dp(activity, 24));
+
+        // Segmented toggle: Full Settle | Part Pay
+        LinearLayout seg = new LinearLayout(activity);
+        seg.setOrientation(LinearLayout.HORIZONTAL);
+        seg.setBackground(Theme.roundRect(activity, Theme.SURFACE_2, Theme.BORDER, 1f, 12f));
+        seg.setPadding(Theme.dp(activity, 4), Theme.dp(activity, 4),
+                Theme.dp(activity, 4), Theme.dp(activity, 4));
+        final TextView segFull = Theme.makeButton(activity, "Full Settle",
+                Theme.PRIMARY, Color.WHITE, Color.TRANSPARENT, 38, 9);
+        final TextView segPart = Theme.makeButton(activity, "Part Pay",
+                Color.TRANSPARENT, Theme.TEXT_MUTED, Color.TRANSPARENT, 38, 9);
+        seg.addView(segFull, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        spLp.leftMargin = Theme.dp(activity, 6);
+        seg.addView(segPart, spLp);
+        LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        segLp.bottomMargin = Theme.dp(activity, 14);
+        body.addView(seg, segLp);
+
+        // Summary box
+        LinearLayout info = new LinearLayout(activity);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setBackground(Theme.roundRect(activity, Theme.SURFACE_2, Theme.BORDER, 1f, 12f));
+        info.setPadding(Theme.dp(activity, 13), Theme.dp(activity, 11),
+                Theme.dp(activity, 13), Theme.dp(activity, 11));
+        info.addView(makeKeyValueRow(activity, "Bill Type",
+                b.isGst() ? "GST Bill" : "Cash (No GST)", b.isGst() ? Theme.GST : Theme.CASH, false));
+        info.addView(makeKeyValueRow(activity, "Current Due",
+                FormatUtils.formatINR(b.remaining()), Theme.TEXT, true));
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        iLp.bottomMargin = Theme.dp(activity, 12);
+        body.addView(info, iLp);
+
+        // Part pay section (hidden in Full Settle mode for zero clutter!)
+        final LinearLayout partSection = new LinearLayout(activity);
+        partSection.setOrientation(LinearLayout.VERTICAL);
+        partSection.setVisibility(View.GONE);
+
+        partSection.addView(Sheets.makeFieldLabel(activity, "Amount Received (₹)"));
+        final EditText inAmt = Sheets.makeInput(activity, "Enter partial amount",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        Theme.applyTabular(inAmt);
+        partSection.addView(inAmt);
+
+        LinearLayout presetsRow = new LinearLayout(activity);
+        presetsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prLp.topMargin = Theme.dp(activity, 8);
+        prLp.bottomMargin = Theme.dp(activity, 10);
+        final String[] pLabels = {"25%", "50%", "75%"};
+        final double[] pFracs = {0.25, 0.50, 0.75};
+        for (int i = 0; i < 3; i++) {
+            final double frac = pFracs[i];
+            TextView pChip = Theme.makeSmallButton(activity, pLabels[i],
+                    Theme.SURFACE_2, Theme.TEXT, Theme.BORDER_STRONG);
+            pChip.setMinHeight(Theme.dp(activity, 36));
+            pChip.setOnClickListener(v -> {
+                Theme.hapticTap(activity);
+                double chosen = Math.round(b.remaining() * frac);
+                if (chosen > 0) {
+                    inAmt.setText(FormatUtils.formatAmountInput(chosen));
+                    inAmt.setSelection(inAmt.getText().length());
+                }
+            });
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < 2) plp.rightMargin = Theme.dp(activity, 7);
+            presetsRow.addView(pChip, plp);
+        }
+        partSection.addView(presetsRow, prLp);
+
+        final TextView partPreview = Theme.makeText(activity, "", 12.6f, Theme.TEXT_MUTED, true);
+        Theme.applyTabular(partPreview);
+        partPreview.setPadding(Theme.dp(activity, 12), Theme.dp(activity, 9),
+                Theme.dp(activity, 12), Theme.dp(activity, 9));
+        partPreview.setBackground(Theme.roundRect(activity, Theme.SURFACE, Theme.BORDER, 1f, 10f));
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pvLp.bottomMargin = Theme.dp(activity, 12);
+        partSection.addView(partPreview, pvLp);
+
+        body.addView(partSection);
+
+        final SlideToConfirmView slider = new SlideToConfirmView(activity, true);
+        body.addView(slider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final Runnable updateUi = () -> {
+            boolean part = isPartMode[0];
+            segFull.setBackground(Theme.roundRect(activity, part ? Color.TRANSPARENT : Theme.PRIMARY, Color.TRANSPARENT, 0, 9));
+            segFull.setTextColor(part ? Theme.TEXT_MUTED : Color.WHITE);
+            segPart.setBackground(Theme.roundRect(activity, part ? Theme.PRIMARY : Color.TRANSPARENT, Color.TRANSPARENT, 0, 9));
+            segPart.setTextColor(part ? Color.WHITE : Theme.TEXT_MUTED);
+            partSection.setVisibility(part ? View.VISIBLE : View.GONE);
+
+            if (!part) {
+                slider.setSliderEnabled(true, null);
+                slider.setLabels("Slide to settle " + FormatUtils.formatINR(b.remaining()) + " →",
+                        "Release to settle & wipe");
+                return;
+            }
+            double entered = 0;
+            try { entered = Double.parseDouble(inAmt.getText().toString().trim()); } catch (Exception ignored) {}
+            double rem = b.remaining();
+            if (entered <= 0.004) {
+                partPreview.setText("Enter an amount received to preview remaining balance.");
+                partPreview.setTextColor(Theme.TEXT_MUTED);
+                slider.setSliderEnabled(false, "Enter amount above");
+            } else if (entered > rem + 0.004) {
+                partPreview.setText("Exceeds due amount by " + FormatUtils.formatINR(entered - rem));
+                partPreview.setTextColor(Theme.DANGER);
+                slider.setSliderEnabled(false, "Amount exceeds bill due");
+            } else if (rem - entered <= 0.004) {
+                partPreview.setText("Clears full bill & moves to 24h Recovery Bin.");
+                partPreview.setTextColor(Theme.CASH);
+                slider.setSliderEnabled(true, null);
+                slider.setLabels("Slide to settle " + FormatUtils.formatINR(rem) + " →",
+                        "Release to settle & wipe");
+            } else {
+                partPreview.setText("Remaining balance after payment: " + FormatUtils.formatINR(rem - entered));
+                partPreview.setTextColor(Theme.WARN_TEXT);
+                slider.setSliderEnabled(true, null);
+                slider.setLabels("Slide to record " + FormatUtils.formatINR(entered) + " →",
+                        "Release to save part pay");
+            }
+        };
+
+        segFull.setOnClickListener(v -> { isPartMode[0] = false; updateUi.run(); });
+        segPart.setOnClickListener(v -> { isPartMode[0] = true; updateUi.run(); });
+        inAmt.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { updateUi.run(); }
+        });
+
+        slider.setListener(() -> {
+            Models.UndoSnapshot undo;
+            if (!isPartMode[0]) {
+                undo = LedgerEngine.settleSingleBill(state, billId, false, System.currentTimeMillis());
+            } else {
+                double amt = 0;
+                try { amt = Double.parseDouble(inAmt.getText().toString().trim()); } catch (Exception ignored) {}
+                undo = LedgerEngine.applyPayment(state, singletonIfFound(LedgerEngine.findBill(state, billId)),
+                        amt, false, System.currentTimeMillis());
+            }
+            if (undo == null) {
+                host.showToast("Enter a valid amount within pending dues", null);
+                return;
+            }
+            host.saveStateAsync();
+            Sheets.safeDismiss(d);
+            host.renderAll();
+            host.showToast(undo.message, undo);
+        });
+
+        TextView foot = Theme.makeText(activity,
+                "Settled bills stay recoverable for 24h in Settings — tick them off there once torn from your book.",
+                11.5f, Theme.TEXT_MUTED, false);
+        foot.setGravity(Gravity.CENTER);
+        foot.setLineSpacing(Theme.dp(activity, 2), 1f);
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fLp.topMargin = Theme.dp(activity, 12);
+        body.addView(foot, fLp);
+
+        updateUi.run();
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.setSwipeTargets(header, scroll);
+        Sheets.safeShow(activity, d);
+    }
+
+    /** Party-level FIFO Receive Payment sheet (scoped to Cash or GST bills). */
+    static void showPartyPayment(final Activity activity, final MainActivity host, final String partyKey) {
+        final Models.AppState state = host.getAppState();
+        List<Models.Bill> scopeBillsAll = LedgerEngine.getPartyBillsFifo(state, partyKey, null);
         if (scopeBillsAll.isEmpty()) return;
 
         boolean hasCash = false;
@@ -47,25 +244,24 @@ final class PaymentSheets {
             if (b.isGst()) gstPend += b.remaining();
             else { hasCash = true; cashPend += b.remaining(); }
         }
-        final String[] scopeType = {
-                singleBillId != null ? scopeBillsAll.get(0).type : (hasCash ? Models.TYPE_CASH : Models.TYPE_GST)
-        };
+        final String[] scopeType = {hasCash ? Models.TYPE_CASH : Models.TYPE_GST};
         final double cashPendingTotal = cashPend;
         final double gstPendingTotal = gstPend;
 
-        LinearLayout root = Sheets.makeSheetContainer(activity);
+        final Sheets.SwipeDismissLayout root = Sheets.makeSheetContainer(activity);
         final Dialog d = Sheets.createBottomSheet(activity, root, state.flagSecure);
-        d.setCanceledOnTouchOutside(false);
+        d.setCanceledOnTouchOutside(true);
 
-        String title = singleBillId != null
-                ? "Part Pay Challan #" + scopeBillsAll.get(0).challanNo
-                : "Receive Payment — " + scopeBillsAll.get(0).party;
-        String sub = singleBillId != null
-                ? scopeBillsAll.get(0).party + (scopeBillsAll.get(0).city.isEmpty() ? "" : " • " + scopeBillsAll.get(0).city)
-                : "Auto-allocates oldest open challans first (FIFO)";
-        root.addView(Sheets.makeHeader(activity, title, sub, v -> d.dismiss(), null));
+        LinearLayout header = Sheets.makeHeader(
+                activity,
+                "Receive Payment — " + scopeBillsAll.get(0).party,
+                "Auto-allocates oldest open challans first (FIFO)",
+                v -> Sheets.safeDismiss(d),
+                null
+        );
+        root.addView(header);
 
-        int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.78f);
+        int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.80f);
         Sheets.MaxHeightScrollView scroll = new Sheets.MaxHeightScrollView(activity, maxH);
         LinearLayout body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -79,21 +275,19 @@ final class PaymentSheets {
         Theme.applyTabular(segCash);
         Theme.applyTabular(segGst);
 
-        if (singleBillId == null) {
-            body.addView(Sheets.makeFieldLabel(activity, "Apply Payment Against"));
-            LinearLayout seg = new LinearLayout(activity);
-            seg.setOrientation(LinearLayout.HORIZONTAL);
-            seg.setBackground(Theme.roundRect(activity, Theme.BG, Theme.BORDER, 1f, 12f));
-            seg.setPadding(Theme.dp(activity, 4), Theme.dp(activity, 4), Theme.dp(activity, 4), Theme.dp(activity, 4));
-            seg.addView(segCash, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            LinearLayout.LayoutParams sgLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            sgLp.leftMargin = Theme.dp(activity, 6);
-            seg.addView(segGst, sgLp);
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            slp.bottomMargin = Theme.dp(activity, 14);
-            body.addView(seg, slp);
-        }
+        body.addView(Sheets.makeFieldLabel(activity, "Apply Payment Against"));
+        LinearLayout seg = new LinearLayout(activity);
+        seg.setOrientation(LinearLayout.HORIZONTAL);
+        seg.setBackground(Theme.roundRect(activity, Theme.SURFACE_2, Theme.BORDER, 1f, 12f));
+        seg.setPadding(Theme.dp(activity, 4), Theme.dp(activity, 4), Theme.dp(activity, 4), Theme.dp(activity, 4));
+        seg.addView(segCash, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams sgLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sgLp.leftMargin = Theme.dp(activity, 6);
+        seg.addView(segGst, sgLp);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.bottomMargin = Theme.dp(activity, 14);
+        body.addView(seg, slp);
 
         body.addView(Sheets.makeFieldLabel(activity, "Amount Received (₹)"));
         final EditText inAmt = Sheets.makeInput(activity, "Enter amount received",
@@ -101,16 +295,11 @@ final class PaymentSheets {
         Theme.applyTabular(inAmt);
         body.addView(inAmt);
 
-        LinearLayout maxRow = new LinearLayout(activity);
-        maxRow.setOrientation(LinearLayout.HORIZONTAL);
-        maxRow.setGravity(Gravity.CENTER_VERTICAL);
-        maxRow.setPadding(0, Theme.dp(activity, 6), 0, Theme.dp(activity, 6));
         final TextView maxLbl = Theme.makeText(activity, "Pending: ₹0", 12f, Theme.TEXT_MUTED, false);
         Theme.applyTabular(maxLbl);
-        maxRow.addView(maxLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        body.addView(maxRow);
+        maxLbl.setPadding(0, Theme.dp(activity, 6), 0, Theme.dp(activity, 6));
+        body.addView(maxLbl);
 
-        // Quick 25% / 50% / Full amount preset chips
         LinearLayout presetsRow = new LinearLayout(activity);
         presetsRow.setOrientation(LinearLayout.HORIZONTAL);
         final String[] pLabels = {"25%", "50%", "Full Amount"};
@@ -124,9 +313,7 @@ final class PaymentSheets {
             pChip.setMinHeight(Theme.dp(activity, 36));
             pChip.setOnClickListener(v -> {
                 Theme.hapticTap(activity);
-                List<Models.Bill> targets = singleBillId != null
-                        ? singletonIfFound(LedgerEngine.findBill(state, singleBillId))
-                        : LedgerEngine.getPartyBillsFifo(state, partyKey, scopeType[0]);
+                List<Models.Bill> targets = LedgerEngine.getPartyBillsFifo(state, partyKey, scopeType[0]);
                 double pending = 0;
                 for (Models.Bill b : targets) pending += b.remaining();
                 double chosen = frac >= 1.0 ? pending : Math.round(pending * frac);
@@ -152,18 +339,8 @@ final class PaymentSheets {
                 Theme.dp(activity, 12), Theme.dp(activity, 10));
         LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pbLp.bottomMargin = Theme.dp(activity, 10);
+        pbLp.bottomMargin = Theme.dp(activity, 12);
         body.addView(previewBox, pbLp);
-
-        final CheckBox chkPaper = new CheckBox(activity);
-        chkPaper.setText("Add settled challan(s) to Paper Tear-Off Checklist");
-        chkPaper.setTextSize(12.5f);
-        chkPaper.setTextColor(Theme.TEXT);
-        chkPaper.setChecked(true);
-        LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cpLp.bottomMargin = Theme.dp(activity, 8);
-        body.addView(chkPaper, cpLp);
 
         final SlideToConfirmView slider = new SlideToConfirmView(activity, false);
         slider.setSliderEnabled(false, "Enter amount above");
@@ -171,10 +348,7 @@ final class PaymentSheets {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final Runnable updatePreview = () -> {
-            List<Models.Bill> targets = singleBillId != null
-                    ? singletonIfFound(LedgerEngine.findBill(state, singleBillId))
-                    : LedgerEngine.getPartyBillsFifo(state, partyKey, scopeType[0]);
-
+            List<Models.Bill> targets = LedgerEngine.getPartyBillsFifo(state, partyKey, scopeType[0]);
             boolean isGst = Models.TYPE_GST.equals(scopeType[0]);
             segCash.setBackground(Theme.roundRect(activity, isGst ? Color.TRANSPARENT : Theme.CASH, Color.TRANSPARENT, 0, 9));
             segCash.setTextColor(isGst ? (cashPendingTotal > 0 ? Theme.TEXT_MUTED : Theme.TEXT_LIGHT) : Color.WHITE);
@@ -216,7 +390,7 @@ final class PaymentSheets {
                 row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 TextView r = Theme.makeText(activity,
                         line.willClear ? "Cleared & Wiped" : "Bal " + FormatUtils.formatINR(line.afterRemaining),
-                        12.8f, line.willClear ? Theme.CASH : Theme.WARN, true);
+                        12.8f, line.willClear ? Theme.CASH : Theme.WARN_TEXT, true);
                 Theme.applyTabular(r);
                 row.addView(r);
                 previewBox.addView(row);
@@ -253,17 +427,15 @@ final class PaymentSheets {
         slider.setListener(() -> {
             double amt;
             try { amt = Double.parseDouble(inAmt.getText().toString().trim()); } catch (Exception e) { amt = 0; }
-            List<Models.Bill> targets = singleBillId != null
-                    ? singletonIfFound(LedgerEngine.findBill(state, singleBillId))
-                    : LedgerEngine.getPartyBillsFifo(state, partyKey, scopeType[0]);
+            List<Models.Bill> targets = LedgerEngine.getPartyBillsFifo(state, partyKey, scopeType[0]);
             Models.UndoSnapshot undo = LedgerEngine.applyPayment(
-                    state, targets, amt, chkPaper.isChecked(), System.currentTimeMillis());
+                    state, targets, amt, false, System.currentTimeMillis());
             if (undo == null) {
                 host.showToast("Enter a valid amount within pending dues", null);
                 return;
             }
             host.saveStateAsync();
-            d.dismiss();
+            Sheets.safeDismiss(d);
             host.renderAll();
             host.showToast(undo.message, undo);
         });
@@ -272,82 +444,8 @@ final class PaymentSheets {
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        d.show();
-    }
-
-    static void showSlideWipe(final Activity activity, final MainActivity host, final String billId) {
-        final Models.AppState state = host.getAppState();
-        final Models.Bill b = LedgerEngine.findBill(state, billId);
-        if (b == null) return;
-
-        LinearLayout root = Sheets.makeCenterContainer(activity);
-        final Dialog d = Sheets.createCenterModal(activity, root, state.flagSecure);
-        d.setCanceledOnTouchOutside(false);
-
-        root.addView(Sheets.makeHeader(
-                activity,
-                "Settle Challan #" + b.challanNo,
-                "Slide to confirm full payment received",
-                v -> d.dismiss(),
-                null
-        ));
-
-        LinearLayout body = new LinearLayout(activity);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(Theme.dp(activity, 18), Theme.dp(activity, 14),
-                Theme.dp(activity, 18), Theme.dp(activity, 18));
-
-        LinearLayout info = new LinearLayout(activity);
-        info.setOrientation(LinearLayout.VERTICAL);
-        info.setBackground(Theme.roundRect(activity, Theme.SURFACE_2, Theme.BORDER, 1f, 12f));
-        info.setPadding(Theme.dp(activity, 13), Theme.dp(activity, 12),
-                Theme.dp(activity, 13), Theme.dp(activity, 12));
-
-        info.addView(makeKeyValueRow(activity, "Party",
-                b.city.isEmpty() ? b.party : b.party + " (" + b.city + ")", Theme.TEXT, false));
-        info.addView(makeKeyValueRow(activity, "Type",
-                b.isGst() ? "GST Bill" : "Cash (No GST)", b.isGst() ? Theme.GST : Theme.CASH, false));
-        info.addView(makeKeyValueRow(activity, "Amount Settled",
-                FormatUtils.formatINR(b.remaining()), Theme.CASH, true));
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        iLp.bottomMargin = Theme.dp(activity, 12);
-        body.addView(info, iLp);
-
-        final CheckBox chkPaper = new CheckBox(activity);
-        chkPaper.setText("Add Challan # to Paper Tear-Off Checklist");
-        chkPaper.setTextSize(12.8f);
-        chkPaper.setTextColor(Theme.TEXT);
-        chkPaper.setChecked(true);
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cLp.bottomMargin = Theme.dp(activity, 10);
-        body.addView(chkPaper, cLp);
-
-        SlideToConfirmView slider = new SlideToConfirmView(activity, true);
-        slider.setLabels("Slide right to Mark Paid & Wipe →", "Release to settle & wipe");
-        slider.setListener(() -> {
-            Models.UndoSnapshot undo = LedgerEngine.settleSingleBill(
-                    state, billId, chkPaper.isChecked(), System.currentTimeMillis());
-            if (undo == null) return;
-            host.saveStateAsync();
-            d.dismiss();
-            host.renderAll();
-            host.showToast(undo.message, undo);
-        });
-        body.addView(slider, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView foot = Theme.makeText(activity,
-                "Recoverable for 24 hours in Sync & Lock if done by mistake.", 11.5f, Theme.TEXT_MUTED, false);
-        foot.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fLp.topMargin = Theme.dp(activity, 10);
-        body.addView(foot, fLp);
-
-        root.addView(body);
-        d.show();
+        root.setSwipeTargets(header, scroll);
+        Sheets.safeShow(activity, d);
     }
 
     private static List<Models.Bill> singletonIfFound(Models.Bill b) {
@@ -361,7 +459,7 @@ final class PaymentSheets {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Theme.dp(activity, 3), 0, Theme.dp(activity, 3));
+        row.setPadding(0, Theme.dp(activity, 3.5f), 0, Theme.dp(activity, 3.5f));
         row.addView(Theme.makeText(activity, key, 13f, Theme.TEXT_MUTED, false),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView v = Theme.makeText(activity, value, big ? 16.5f : 13.5f, valColor, true);

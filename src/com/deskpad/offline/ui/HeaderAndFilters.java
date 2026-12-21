@@ -2,11 +2,9 @@ package com.deskpad.offline.ui;
 
 import android.app.Activity;
 import android.graphics.Color;
-import android.os.Build;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,9 +24,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Top header (per-tab: full hero card ONLY on Parties home tab, compact header on
- * All Bills & Sync & Lock), search bar, sort toggle, 1-tap All Bills filter chips,
- * horizontal A–Z quick-jump strip, and demo / paper-checklist banners.
+ * Warm Paper Ledger top header, hero summary card (Parties tab only), search bar,
+ * circular A–Z quick-jump strip, section header + sort toggle, and optional sample banner.
  */
 final class HeaderAndFilters {
     private final Activity activity;
@@ -38,31 +35,33 @@ final class HeaderAndFilters {
     final LinearLayout controlsWrap;
     final LinearLayout bannersWrap;
 
-    private FrameLayout brandLogoBox;
     private TextView brandTitleView;
+    private ImageView brandBookIcon;
+    private TextView brandSubtitleView;
+    private TextView datePill;
     private LinearLayout brandOfflinePill;
     private TextView billsHeaderMeta;
-    private FrameLayout paperBtnWrap;
-    private TextView paperBadge;
+
     private LinearLayout summaryHeroCard;
     private TextView hdrLabel;
-    private TextView hdrTotal;
+    private FitTextView hdrTotal;
+    private LinearLayout cashPill;
+    private FitTextView cashPillText;
+    private LinearLayout gstPill;
+    private FitTextView gstPillText;
+    private TextView clearTypePill;
     private TextView hdrMeta;
     private TextView hdrOverduePill;
-    private final LinearLayout[] typePills = new LinearLayout[3];
-    private final TextView[] typePillTitles = new TextView[3];
-    private final TextView[] typePillVals = new TextView[3];
 
     private EditText searchInput;
     private View searchClearBtn;
-    private TextView sortToggleBtn;
     private HorizontalScrollView billsFilterScroll;
     private LinearLayout billsFilterRow;
     private LinearLayout azChipRow;
+    private TextView sectionLabel;
+    private TextView sortToggleBtn;
 
     private LinearLayout demoBanner;
-    private LinearLayout paperBanner;
-    private TextView paperBannerText;
 
     HeaderAndFilters(Activity activity, MainActivity host) {
         this.activity = activity;
@@ -72,12 +71,24 @@ final class HeaderAndFilters {
         this.bannersWrap = buildBanners();
     }
 
-    void applyTopInset(int insetTop) {
+    void applyInsets(int left, int top, int right) {
         topHeader.setPadding(
-                Theme.dp(activity, 16),
-                insetTop + Theme.dp(activity, 12),
-                Theme.dp(activity, 16),
-                Theme.dp(activity, 12)
+                left + Theme.dp(activity, 18),
+                top + Theme.dp(activity, 12),
+                right + Theme.dp(activity, 18),
+                Theme.dp(activity, 6)
+        );
+        controlsWrap.setPadding(
+                left + Theme.dp(activity, 16),
+                Theme.dp(activity, 10),
+                right + Theme.dp(activity, 16),
+                Theme.dp(activity, 4)
+        );
+        bannersWrap.setPadding(
+                left + Theme.dp(activity, 16),
+                Theme.dp(activity, 4),
+                right + Theme.dp(activity, 16),
+                Theme.dp(activity, 2)
         );
     }
 
@@ -87,14 +98,22 @@ final class HeaderAndFilters {
 
     void updateSortLabel(int activeTab, int partySortMode, int billSortMode) {
         if (activeTab == MainActivity.TAB_PARTIES) {
-            sortToggleBtn.setText(partySortMode == LedgerEngine.SORT_AZ ? "A–Z" : "₹ High");
+            sortToggleBtn.setText(partySortMode == LedgerEngine.SORT_AZ ? "A–Z ↕" : "₹ High ↕");
         } else {
             switch (billSortMode) {
-                case LedgerEngine.BILL_SORT_OLDEST: sortToggleBtn.setText("Oldest"); break;
-                case LedgerEngine.BILL_SORT_SERIAL: sortToggleBtn.setText("# Serial"); break;
-                case LedgerEngine.BILL_SORT_HIGHEST: sortToggleBtn.setText("₹ High"); break;
-                default: sortToggleBtn.setText("Newest"); break;
+                case LedgerEngine.BILL_SORT_OLDEST: sortToggleBtn.setText("Oldest ↕"); break;
+                case LedgerEngine.BILL_SORT_SERIAL: sortToggleBtn.setText("# Serial ↕"); break;
+                case LedgerEngine.BILL_SORT_HIGHEST: sortToggleBtn.setText("₹ High ↕"); break;
+                default: sortToggleBtn.setText("Newest ↕"); break;
             }
+        }
+    }
+
+    void updateSectionCount(int activeTab, int count) {
+        if (activeTab == MainActivity.TAB_PARTIES) {
+            sectionLabel.setText("ACTIVE PARTIES (" + count + ")");
+        } else {
+            sectionLabel.setText("OPEN BILLS (" + count + ")");
         }
     }
 
@@ -106,96 +125,85 @@ final class HeaderAndFilters {
             String typeFilter,
             boolean overdueOnly
     ) {
-        if (LedgerEngine.FILTER_CASH.equals(typeFilter)) {
-            hdrLabel.setText("Cash Pending Receivable");
+        // Refresh today's date pill
+        String shortToday = FormatUtils.formatDateShort(FormatUtils.todayLocalIso());
+        if (shortToday.length() > 3) {
+            // Drop trailing 2-digit year for calm "Today, 19 Dec" look
+            int sp = shortToday.lastIndexOf(' ');
+            if (sp > 0) shortToday = shortToday.substring(0, sp);
+        }
+        datePill.setText(shortToday.isEmpty() ? "Today" : "Today, " + shortToday);
+
+        boolean filterCash = LedgerEngine.FILTER_CASH.equals(typeFilter);
+        boolean filterGst = LedgerEngine.FILTER_GST.equals(typeFilter);
+        if (filterCash) {
+            hdrLabel.setText("CASH PENDING");
             hdrTotal.setText(FormatUtils.formatINR(sum.totalCash));
-        } else if (LedgerEngine.FILTER_GST.equals(typeFilter)) {
-            hdrLabel.setText("GST Pending Receivable");
+        } else if (filterGst) {
+            hdrLabel.setText("GST PENDING");
             hdrTotal.setText(FormatUtils.formatINR(sum.totalGst));
         } else {
-            hdrLabel.setText("Total Pending Receivable");
+            hdrLabel.setText("TOTAL PENDING");
             hdrTotal.setText(FormatUtils.formatINR(sum.totalAll));
         }
-        hdrMeta.setText(sum.partyCount + (sum.partyCount == 1 ? " party" : " parties")
-                + " • " + sum.billCount + (sum.billCount == 1 ? " bill" : " bills"));
+
+        cashPillText.setText("Cash • " + FormatUtils.formatINR(sum.totalCash));
+        gstPillText.setText("GST • " + FormatUtils.formatINR(sum.totalGst));
+        cashPill.setAlpha(filterGst ? 0.42f : 1f);
+        gstPill.setAlpha(filterCash ? 0.42f : 1f);
+        clearTypePill.setVisibility((filterCash || filterGst) ? View.VISIBLE : View.GONE);
+
+        hdrMeta.setText(sum.partyCount + (sum.partyCount == 1 ? " Pending Party" : " Pending Parties")
+                + "  •  " + sum.billCount + (sum.billCount == 1 ? " Bill" : " Bills"));
 
         if (sum.overdueCount > 0) {
             hdrOverduePill.setVisibility(View.VISIBLE);
             hdrOverduePill.setText(overdueOnly
-                    ? "✕ " + sum.overdueCount + " overdue (30d+)"
-                    : sum.overdueCount + " overdue (30d+)");
+                    ? "✕ " + sum.overdueCount + " Overdue"
+                    : sum.overdueCount + " Overdue");
             hdrOverduePill.setBackground(Theme.roundRect(
                     activity,
-                    overdueOnly ? Theme.DANGER : Color.parseColor("#44DC2626"),
-                    Color.parseColor("#FCA5A5"),
+                    overdueOnly ? Theme.DANGER : Theme.DANGER_BG,
+                    overdueOnly ? Theme.DANGER : Theme.DANGER_BORDER,
                     1f,
                     99f
             ));
-            hdrOverduePill.setTextColor(overdueOnly ? Color.WHITE : Color.parseColor("#FECACA"));
+            hdrOverduePill.setTextColor(overdueOnly ? Color.WHITE : Theme.DANGER);
         } else {
             hdrOverduePill.setVisibility(View.GONE);
         }
 
-        typePillVals[0].setText(FormatUtils.formatINR(sum.totalAll));
-        typePillVals[1].setText(FormatUtils.formatINR(sum.totalCash));
-        typePillVals[2].setText(FormatUtils.formatINR(sum.totalGst));
-
-        String[] keys = {LedgerEngine.FILTER_ALL, LedgerEngine.FILTER_CASH, LedgerEngine.FILTER_GST};
-        for (int i = 0; i < 3; i++) {
-            boolean active = keys[i].equals(typeFilter);
-            typePills[i].setBackground(Theme.roundRect(
-                    activity,
-                    active ? Color.WHITE : Color.parseColor("#14FFFFFF"),
-                    active ? Color.WHITE : Color.parseColor("#26FFFFFF"),
-                    1f,
-                    11f
-            ));
-            typePillTitles[i].setTextColor(active ? Theme.TEXT_MUTED : Color.parseColor("#CBD5E1"));
-            typePillVals[i].setTextColor(active ? Theme.TEXT : Color.WHITE);
-        }
-
         if (activeTab == MainActivity.TAB_PARTIES) {
-            brandLogoBox.setVisibility(View.VISIBLE);
             brandTitleView.setText("ChallanDesk");
-            brandOfflinePill.setVisibility(View.VISIBLE);
+            brandBookIcon.setVisibility(View.VISIBLE);
+            brandSubtitleView.setText("PENDING CHALLAN TRACKER");
+            brandSubtitleView.setVisibility(View.VISIBLE);
+            brandOfflinePill.setVisibility(View.GONE);
             billsHeaderMeta.setVisibility(View.GONE);
-            paperBtnWrap.setVisibility(View.VISIBLE);
+            datePill.setVisibility(View.VISIBLE);
             summaryHeroCard.setVisibility(View.VISIBLE);
             billsFilterScroll.setVisibility(View.GONE);
         } else if (activeTab == MainActivity.TAB_BILLS) {
-            brandLogoBox.setVisibility(View.GONE);
             brandTitleView.setText("All Open Bills");
+            brandBookIcon.setVisibility(View.GONE);
+            brandSubtitleView.setVisibility(View.GONE);
             brandOfflinePill.setVisibility(View.GONE);
             billsHeaderMeta.setText(sum.billCount + (sum.billCount == 1 ? " open bill" : " open bills")
                     + " • " + FormatUtils.formatINR(sum.totalAll));
             billsHeaderMeta.setVisibility(View.VISIBLE);
-            paperBtnWrap.setVisibility(View.VISIBLE);
+            datePill.setVisibility(View.GONE);
             summaryHeroCard.setVisibility(View.GONE);
             billsFilterScroll.setVisibility(View.VISIBLE);
             renderBillsFilterChips(sum, typeFilter, overdueOnly);
         } else {
-            brandLogoBox.setVisibility(View.GONE);
-            brandTitleView.setText("Sync & Lock");
+            brandTitleView.setText("Settings");
+            brandBookIcon.setVisibility(View.GONE);
+            brandSubtitleView.setVisibility(View.GONE);
             brandOfflinePill.setVisibility(View.VISIBLE);
             billsHeaderMeta.setVisibility(View.GONE);
-            paperBtnWrap.setVisibility(state.paperQueue.isEmpty() ? View.GONE : View.VISIBLE);
+            datePill.setVisibility(View.GONE);
             summaryHeroCard.setVisibility(View.GONE);
             billsFilterScroll.setVisibility(View.GONE);
-        }
-
-        int pqCount = state.paperQueue.size();
-        if (pqCount > 0) {
-            paperBadge.setText(String.valueOf(pqCount));
-            paperBadge.setVisibility(View.VISIBLE);
-        } else {
-            paperBadge.setVisibility(View.GONE);
-        }
-        if (pqCount > 0 && activeTab != MainActivity.TAB_SYNC) {
-            paperBannerText.setText(pqCount + " settled " + (pqCount == 1 ? "slip" : "slips")
-                    + " waiting to be torn/ticked in your book.");
-            paperBanner.setVisibility(View.VISIBLE);
-        } else {
-            paperBanner.setVisibility(View.GONE);
         }
 
         demoBanner.setVisibility(state.isDemo && openCount > 0 && activeTab != MainActivity.TAB_SYNC
@@ -210,55 +218,114 @@ final class HeaderAndFilters {
             currentLetterFilter = LedgerEngine.FILTER_ALL;
         }
         azChipRow.removeAllViews();
-        azChipRow.addView(makeAzChip("All", parties.size(), LedgerEngine.FILTER_ALL, currentLetterFilter));
+
+        // Rounded "All" pill + vertical divider + circular active letters (matches design photo!)
+        boolean allActive = LedgerEngine.FILTER_ALL.equals(currentLetterFilter);
+        TextView allBtn = Theme.makeText(activity, "All", 12.5f,
+                allActive ? Color.WHITE : Theme.TEXT, true);
+        allBtn.setGravity(Gravity.CENTER);
+        allBtn.setMinWidth(Theme.dp(activity, 46));
+        allBtn.setPadding(Theme.dp(activity, 13), 0, Theme.dp(activity, 13), 0);
+        allBtn.setBackground(Theme.ripple(activity,
+                allActive ? Theme.INK_DARK : Theme.SURFACE,
+                allActive ? Theme.INK_DARK : Theme.BORDER_STRONG,
+                1f, 99f, Color.parseColor("#181E2421")));
+        allBtn.setClickable(true);
+        allBtn.setOnClickListener(v -> {
+            Theme.hapticTap(activity);
+            host.setLetterFilterAndRender(LedgerEngine.FILTER_ALL);
+        });
+        azChipRow.addView(allBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Theme.dp(activity, 36)));
+
+        if (!counts.isEmpty()) {
+            View sep = new View(activity);
+            sep.setBackgroundColor(Theme.BORDER_STRONG);
+            LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(
+                    Math.max(1, Theme.dp(activity, 1)), Theme.dp(activity, 20));
+            sepLp.leftMargin = Theme.dp(activity, 10);
+            sepLp.rightMargin = Theme.dp(activity, 10);
+            sepLp.gravity = Gravity.CENTER_VERTICAL;
+            azChipRow.addView(sep, sepLp);
+        }
+
         for (Map.Entry<String, Integer> e : counts.entrySet()) {
-            azChipRow.addView(makeAzChip(e.getKey(), e.getValue(), e.getKey(), currentLetterFilter));
+            final String letter = e.getKey();
+            boolean active = letter.equals(currentLetterFilter);
+            TextView circle = Theme.makeText(activity, letter, 13f,
+                    active ? Color.WHITE : Theme.TEXT, true);
+            circle.setGravity(Gravity.CENTER);
+            circle.setBackground(Theme.ripple(activity,
+                    active ? Theme.INK_DARK : Theme.SURFACE,
+                    active ? Theme.INK_DARK : Theme.BORDER_STRONG,
+                    1f, 99f, Color.parseColor("#181E2421")));
+            circle.setClickable(true);
+            circle.setContentDescription(letter + " (" + e.getValue() + " parties)");
+            circle.setOnClickListener(v -> {
+                Theme.hapticTap(activity);
+                host.setLetterFilterAndRender(active ? LedgerEngine.FILTER_ALL : letter);
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    Theme.dp(activity, 36), Theme.dp(activity, 36));
+            clp.rightMargin = Theme.dp(activity, 8);
+            azChipRow.addView(circle, clp);
         }
     }
 
     private LinearLayout buildTopHeader() {
         LinearLayout header = new LinearLayout(activity);
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setBackgroundColor(Theme.SURFACE);
-        header.setElevation(Theme.dp(activity, 2));
-        header.setPadding(Theme.dp(activity, 16), Theme.dp(activity, 14),
-                Theme.dp(activity, 16), Theme.dp(activity, 12));
+        header.setBackgroundColor(Theme.BG);
+        header.setPadding(Theme.dp(activity, 18), Theme.dp(activity, 12),
+                Theme.dp(activity, 18), Theme.dp(activity, 6));
 
+        // Clean warm paper brand row
         LinearLayout brandRow = new LinearLayout(activity);
         brandRow.setOrientation(LinearLayout.HORIZONTAL);
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        brandLogoBox = new FrameLayout(activity);
-        brandLogoBox.setBackground(Theme.roundRect(activity, Theme.PRIMARY, Color.TRANSPARENT, 0, 10));
-        ImageView logoIv = new ImageView(activity);
-        logoIv.setImageDrawable(Icons.create(activity, Icons.Kind.DOC, Color.WHITE, 18, 2.2f));
-        brandLogoBox.addView(logoIv, new FrameLayout.LayoutParams(
-                Theme.dp(activity, 18), Theme.dp(activity, 18), Gravity.CENTER));
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(
-                Theme.dp(activity, 36), Theme.dp(activity, 36));
-        logoLp.rightMargin = Theme.dp(activity, 10);
-        brandRow.addView(brandLogoBox, logoLp);
-
         LinearLayout titleCol = new LinearLayout(activity);
         titleCol.setOrientation(LinearLayout.VERTICAL);
-        brandTitleView = Theme.makeText(activity, "ChallanDesk", 17.5f, Theme.TEXT, true);
-        titleCol.addView(brandTitleView);
+
+        LinearLayout nameLine = new LinearLayout(activity);
+        nameLine.setOrientation(LinearLayout.HORIZONTAL);
+        nameLine.setGravity(Gravity.CENTER_VERTICAL);
+        brandTitleView = Theme.makeText(activity, "ChallanDesk", 21.5f, Theme.TEXT, true);
+        brandTitleView.setSingleLine(true);
+        brandTitleView.setEllipsize(TextUtils.TruncateAt.END);
+        nameLine.addView(brandTitleView);
+
+        brandBookIcon = new ImageView(activity);
+        brandBookIcon.setImageDrawable(Icons.create(activity, Icons.Kind.BOOK, Theme.TEXT_MUTED, 18, 1.9f));
+        LinearLayout.LayoutParams biLp = new LinearLayout.LayoutParams(
+                Theme.dp(activity, 18), Theme.dp(activity, 18));
+        biLp.leftMargin = Theme.dp(activity, 7);
+        nameLine.addView(brandBookIcon, biLp);
+        titleCol.addView(nameLine);
+
+        brandSubtitleView = Theme.makeText(activity, "PENDING CHALLAN TRACKER", 9.6f, Theme.TEXT_MUTED, true);
+        brandSubtitleView.setLetterSpacing(0.11f);
+        LinearLayout.LayoutParams bsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bsLp.topMargin = Theme.dp(activity, 1.5f);
+        titleCol.addView(brandSubtitleView, bsLp);
 
         brandOfflinePill = new LinearLayout(activity);
         brandOfflinePill.setOrientation(LinearLayout.HORIZONTAL);
         brandOfflinePill.setGravity(Gravity.CENTER_VERTICAL);
-        brandOfflinePill.setBackground(Theme.roundRect(activity, Theme.CASH_BG, Theme.CASH_BORDER, 1f, 99f));
-        brandOfflinePill.setPadding(Theme.dp(activity, 7), Theme.dp(activity, 1.5f),
-                Theme.dp(activity, 8), Theme.dp(activity, 1.5f));
+        brandOfflinePill.setBackground(Theme.roundRect(activity, Theme.SAGE_BG, Theme.SAGE_BORDER, 1f, 99f));
+        brandOfflinePill.setPadding(Theme.dp(activity, 8), Theme.dp(activity, 2),
+                Theme.dp(activity, 9), Theme.dp(activity, 2));
         View greenDot = new View(activity);
-        greenDot.setBackground(Theme.circle(Theme.CASH, Color.TRANSPARENT, 0));
+        greenDot.setBackground(Theme.circle(Theme.PRIMARY, Color.TRANSPARENT, 0));
         LinearLayout.LayoutParams gdLp = new LinearLayout.LayoutParams(Theme.dp(activity, 6), Theme.dp(activity, 6));
         gdLp.rightMargin = Theme.dp(activity, 5);
         brandOfflinePill.addView(greenDot, gdLp);
-        brandOfflinePill.addView(Theme.makeText(activity, "100% Offline • On-Device", 10.5f, Theme.CASH, true));
+        brandOfflinePill.addView(Theme.makeText(activity, "100% Offline", 10.5f, Theme.SAGE_TEXT, true));
+        brandOfflinePill.setVisibility(View.GONE);
         LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        prLp.topMargin = Theme.dp(activity, 2);
+        prLp.topMargin = Theme.dp(activity, 3);
         titleCol.addView(brandOfflinePill, prLp);
 
         billsHeaderMeta = Theme.makeText(activity, "", 12f, Theme.TEXT_MUTED, true);
@@ -267,81 +334,105 @@ final class HeaderAndFilters {
         billsHeaderMeta.setVisibility(View.GONE);
         LinearLayout.LayoutParams bhmLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bhmLp.topMargin = Theme.dp(activity, 1);
+        bhmLp.topMargin = Theme.dp(activity, 2);
         titleCol.addView(billsHeaderMeta, bhmLp);
 
         brandRow.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        paperBtnWrap = new FrameLayout(activity);
-        FrameLayout paperBtn = Sheets.makeIconButton(activity, Icons.Kind.CHECKLIST, Theme.TEXT, 18f);
-        paperBtn.setContentDescription("Paper Tear-Off Checklist");
-        paperBtn.setOnClickListener(v -> host.openPaperQueue());
-        paperBtnWrap.addView(paperBtn, new FrameLayout.LayoutParams(
-                Theme.dp(activity, 38), Theme.dp(activity, 38), Gravity.CENTER));
-        paperBadge = Theme.makeText(activity, "0", 10f, Color.WHITE, true);
-        Theme.applyTabular(paperBadge);
-        paperBadge.setGravity(Gravity.CENTER);
-        paperBadge.setBackground(Theme.roundRect(activity, Theme.WARN, Color.WHITE, 1.2f, 99f));
-        paperBadge.setMinWidth(Theme.dp(activity, 18));
-        paperBadge.setPadding(Theme.dp(activity, 4), 0, Theme.dp(activity, 4), 0);
-        paperBadge.setVisibility(View.GONE);
-        paperBtnWrap.addView(paperBadge, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Theme.dp(activity, 18), Gravity.TOP | Gravity.END));
-        LinearLayout.LayoutParams pWrapLp = new LinearLayout.LayoutParams(
-                Theme.dp(activity, 44), Theme.dp(activity, 44));
-        pWrapLp.rightMargin = Theme.dp(activity, 4);
-        brandRow.addView(paperBtnWrap, pWrapLp);
+        // Warm sand date pill (exact screenshot touch!)
+        datePill = Theme.makeText(activity, "Today", 11.5f, Theme.TEXT_MUTED, true);
+        datePill.setSingleLine(true);
+        datePill.setBackground(Theme.roundRect(activity, Theme.SURFACE_2, Theme.BORDER, 1f, 99f));
+        datePill.setPadding(Theme.dp(activity, 11), Theme.dp(activity, 6),
+                Theme.dp(activity, 11), Theme.dp(activity, 6));
+        LinearLayout.LayoutParams dpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dpLp.rightMargin = Theme.dp(activity, 8);
+        brandRow.addView(datePill, dpLp);
 
-        FrameLayout lockBtn = Sheets.makeIconButton(activity, Icons.Kind.LOCK, Theme.TEXT, 17f);
+        // Circular warm sand Lock button
+        FrameLayout lockBtn = new FrameLayout(activity);
+        lockBtn.setBackground(Theme.ripple(activity, Theme.SURFACE_2, Theme.BORDER, 1f, 99f,
+                Color.parseColor("#181E2421")));
+        lockBtn.setClickable(true);
+        lockBtn.setFocusable(true);
         lockBtn.setContentDescription("Lock App");
+        ImageView lockIv = new ImageView(activity);
+        lockIv.setImageDrawable(Icons.create(activity, Icons.Kind.LOCK, Theme.TEXT, 16, 2.0f));
+        lockBtn.addView(lockIv, new FrameLayout.LayoutParams(
+                Theme.dp(activity, 16), Theme.dp(activity, 16), Gravity.CENTER));
         lockBtn.setOnClickListener(v -> host.onLockButtonClicked());
         brandRow.addView(lockBtn, new LinearLayout.LayoutParams(
-                Theme.dp(activity, 38), Theme.dp(activity, 38)));
+                Theme.dp(activity, 36), Theme.dp(activity, 36)));
 
         header.addView(brandRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Dark Summary Hero Card — shown ONLY on Parties (Home) tab!
+        // Subtle hairline divider under brand header
+        View hDiv = Theme.makeDivider(activity);
+        LinearLayout.LayoutParams hdLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Theme.dp(activity, 1)));
+        hdLp.topMargin = Theme.dp(activity, 11);
+        header.addView(hDiv, hdLp);
+
+        // Flat Warm Paper Summary Hero Card (ONLY on Parties tab — exact screenshot style!)
         summaryHeroCard = new LinearLayout(activity);
         summaryHeroCard.setOrientation(LinearLayout.VERTICAL);
-        summaryHeroCard.setBackground(Theme.heroGradient(activity, 16));
-        summaryHeroCard.setPadding(Theme.dp(activity, 15), Theme.dp(activity, 13),
-                Theme.dp(activity, 15), Theme.dp(activity, 13));
+        summaryHeroCard.setBackground(Theme.roundRect(activity, Theme.SURFACE, Theme.BORDER, 1f, 16f));
+        summaryHeroCard.setPadding(Theme.dp(activity, 16), Theme.dp(activity, 14),
+                Theme.dp(activity, 16), Theme.dp(activity, 14));
 
-        LinearLayout sumTop = new LinearLayout(activity);
-        sumTop.setOrientation(LinearLayout.HORIZONTAL);
-        sumTop.setGravity(Gravity.TOP);
+        hdrLabel = Theme.makeText(activity, "TOTAL PENDING", 11f, Theme.TEXT_MUTED, true);
+        hdrLabel.setLetterSpacing(0.08f);
+        summaryHeroCard.addView(hdrLabel);
 
-        LinearLayout sumLeft = new LinearLayout(activity);
-        sumLeft.setOrientation(LinearLayout.VERTICAL);
-        hdrLabel = Theme.makeText(activity, "Total Pending Receivable", 12f, Theme.TEXT_LIGHT, false);
-        sumLeft.addView(hdrLabel);
-
-        hdrTotal = Theme.makeText(activity, "₹0", 26f, Color.WHITE, true);
+        hdrTotal = new FitTextView(activity, 33f, 20f);
+        hdrTotal.setText("₹0");
+        hdrTotal.setTextColor(Theme.TEXT);
+        hdrTotal.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
         Theme.applyTabular(hdrTotal);
-        hdrTotal.setSingleLine(true);
-        if (Build.VERSION.SDK_INT >= 26) {
-            hdrTotal.setAutoSizeTextTypeUniformWithConfiguration(18, 26, 1, TypedValue.COMPLEX_UNIT_SP);
-        }
-        sumLeft.addView(hdrTotal);
-        sumTop.addView(sumLeft, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams totLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        totLp.topMargin = Theme.dp(activity, 2);
+        summaryHeroCard.addView(hdrTotal, totLp);
 
-        LinearLayout sumRight = new LinearLayout(activity);
-        sumRight.setOrientation(LinearLayout.VERTICAL);
-        sumRight.setGravity(Gravity.END);
+        // Solid Cash & GST toggle pills right below total (matching screenshot!)
+        LinearLayout pillsRow = new LinearLayout(activity);
+        pillsRow.setOrientation(LinearLayout.HORIZONTAL);
+        pillsRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        hdrMeta = Theme.makeText(activity, "0 parties • 0 bills", 11.5f, Color.parseColor("#E2E8F0"), true);
+        cashPill = makeHeroFilterPill(Theme.CASH, Icons.Kind.CASH_NOTE, v -> {
+            Theme.hapticTap(activity);
+            host.toggleTypeFilter(LedgerEngine.FILTER_CASH);
+        });
+        cashPillText = (FitTextView) cashPill.getChildAt(1);
+        LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cpLp.rightMargin = Theme.dp(activity, 8);
+        pillsRow.addView(cashPill, cpLp);
+
+        gstPill = makeHeroFilterPill(Theme.GST, Icons.Kind.DOC, v -> {
+            Theme.hapticTap(activity);
+            host.toggleTypeFilter(LedgerEngine.FILTER_GST);
+        });
+        gstPillText = (FitTextView) gstPill.getChildAt(1);
+        pillsRow.addView(gstPill, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams prwLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prwLp.topMargin = Theme.dp(activity, 11);
+        summaryHeroCard.addView(pillsRow, prwLp);
+
+        // Quiet metadata row + optional Overdue & Clear filter chips
+        BillCardBuilder.FlowBadges metaRow = new BillCardBuilder.FlowBadges(activity);
+        hdrMeta = Theme.makeText(activity, "0 Pending Parties  •  0 Bills", 11.8f, Theme.TEXT_MUTED, false);
         Theme.applyTabular(hdrMeta);
-        hdrMeta.setBackground(Theme.roundRect(activity, Color.parseColor("#1FFFFFFF"), Color.TRANSPARENT, 0, 99f));
-        hdrMeta.setPadding(Theme.dp(activity, 9), Theme.dp(activity, 4),
-                Theme.dp(activity, 9), Theme.dp(activity, 4));
-        hdrMeta.setSingleLine(true);
-        sumRight.addView(hdrMeta);
+        hdrMeta.setPadding(0, Theme.dp(activity, 3), Theme.dp(activity, 4), 0);
+        metaRow.add(hdrMeta);
 
-        hdrOverduePill = Theme.makeText(activity, "", 11f, Color.parseColor("#FECACA"), true);
+        hdrOverduePill = Theme.makeText(activity, "", 10.8f, Theme.DANGER, true);
         Theme.applyTabular(hdrOverduePill);
-        hdrOverduePill.setPadding(Theme.dp(activity, 9), Theme.dp(activity, 3),
-                Theme.dp(activity, 9), Theme.dp(activity, 3));
+        hdrOverduePill.setPadding(Theme.dp(activity, 8), Theme.dp(activity, 2.5f),
+                Theme.dp(activity, 8), Theme.dp(activity, 2.5f));
         hdrOverduePill.setSingleLine(true);
         hdrOverduePill.setClickable(true);
         hdrOverduePill.setVisibility(View.GONE);
@@ -349,107 +440,91 @@ final class HeaderAndFilters {
             Theme.hapticTap(activity);
             host.toggleOverdueFilter();
         });
-        LinearLayout.LayoutParams ovLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ovLp.topMargin = Theme.dp(activity, 5);
-        sumRight.addView(hdrOverduePill, ovLp);
+        metaRow.add(hdrOverduePill);
 
-        sumTop.addView(sumRight);
-        summaryHeroCard.addView(sumTop);
+        clearTypePill = Theme.makeText(activity, "✕ Show All", 10.8f, Theme.TEXT, true);
+        clearTypePill.setBackground(Theme.roundRect(activity, Theme.SURFACE_2, Theme.BORDER_STRONG, 1f, 99f));
+        clearTypePill.setPadding(Theme.dp(activity, 8), Theme.dp(activity, 2.5f),
+                Theme.dp(activity, 8), Theme.dp(activity, 2.5f));
+        clearTypePill.setSingleLine(true);
+        clearTypePill.setClickable(true);
+        clearTypePill.setVisibility(View.GONE);
+        clearTypePill.setOnClickListener(v -> {
+            Theme.hapticTap(activity);
+            host.setTypeFilter(LedgerEngine.FILTER_ALL);
+        });
+        metaRow.add(clearTypePill);
 
-        LinearLayout pillsRow = new LinearLayout(activity);
-        pillsRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] labels = {"All Pending", "Cash", "GST"};
-        final String[] keys = {LedgerEngine.FILTER_ALL, LedgerEngine.FILTER_CASH, LedgerEngine.FILTER_GST};
-        int[] dotColors = {Color.TRANSPARENT, Theme.CASH_BRIGHT, Theme.GST_BRIGHT};
-
-        for (int i = 0; i < 3; i++) {
-            final String fKey = keys[i];
-            LinearLayout pill = new LinearLayout(activity);
-            pill.setOrientation(LinearLayout.VERTICAL);
-            pill.setPadding(Theme.dp(activity, 9), Theme.dp(activity, 7),
-                    Theme.dp(activity, 8), Theme.dp(activity, 7));
-            pill.setClickable(true);
-            pill.setFocusable(true);
-            pill.setOnClickListener(v -> {
-                Theme.hapticTap(activity);
-                host.setTypeFilter(fKey);
-            });
-
-            LinearLayout lblRow = new LinearLayout(activity);
-            lblRow.setOrientation(LinearLayout.HORIZONTAL);
-            lblRow.setGravity(Gravity.CENTER_VERTICAL);
-            if (dotColors[i] != Color.TRANSPARENT) {
-                View dot = new View(activity);
-                dot.setBackground(Theme.circle(dotColors[i], Color.TRANSPARENT, 0));
-                LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
-                        Theme.dp(activity, 7), Theme.dp(activity, 7));
-                dLp.rightMargin = Theme.dp(activity, 5);
-                lblRow.addView(dot, dLp);
-            }
-            TextView lbl = Theme.makeText(activity, labels[i], 11f, Color.WHITE, true);
-            lbl.setSingleLine(true);
-            lblRow.addView(lbl);
-            pill.addView(lblRow);
-
-            TextView val = Theme.makeText(activity, "₹0", 12.8f, Color.WHITE, true);
-            Theme.applyTabular(val);
-            val.setSingleLine(true);
-            val.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            vLp.topMargin = Theme.dp(activity, 2);
-            pill.addView(val, vLp);
-
-            typePills[i] = pill;
-            typePillTitles[i] = lbl;
-            typePillVals[i] = val;
-
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i < 2) plp.rightMargin = Theme.dp(activity, 7);
-            pillsRow.addView(pill, plp);
-        }
-        LinearLayout.LayoutParams prwLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams mrLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        prwLp.topMargin = Theme.dp(activity, 12);
-        summaryHeroCard.addView(pillsRow, prwLp);
+        mrLp.topMargin = Theme.dp(activity, 9);
+        summaryHeroCard.addView(metaRow, mrLp);
 
         LinearLayout.LayoutParams heroCardLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        heroCardLp.topMargin = Theme.dp(activity, 10);
+        heroCardLp.topMargin = Theme.dp(activity, 11);
         header.addView(summaryHeroCard, heroCardLp);
         return header;
+    }
+
+    private LinearLayout makeHeroFilterPill(int bgColor, Icons.Kind kind, View.OnClickListener onClick) {
+        LinearLayout pill = new LinearLayout(activity);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER);
+        pill.setMinimumHeight(Theme.dp(activity, 34));
+        pill.setBackground(Theme.ripple(activity, bgColor, Color.TRANSPARENT, 0f, 9f,
+                Color.parseColor("#33FFFFFF")));
+        pill.setPadding(Theme.dp(activity, 10), Theme.dp(activity, 6),
+                Theme.dp(activity, 10), Theme.dp(activity, 6));
+        pill.setClickable(true);
+        pill.setFocusable(true);
+        pill.setOnClickListener(onClick);
+
+        ImageView ic = new ImageView(activity);
+        ic.setImageDrawable(Icons.create(activity, kind, Color.WHITE, 14, 2.0f));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                Theme.dp(activity, 14), Theme.dp(activity, 14));
+        ilp.rightMargin = Theme.dp(activity, 6);
+        pill.addView(ic, ilp);
+
+        FitTextView tv = new FitTextView(activity, 12.2f, 9.4f);
+        tv.setText("Cash • ₹0");
+        tv.setTextColor(Color.WHITE);
+        tv.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
+        tv.setGravity(Gravity.CENTER_VERTICAL);
+        Theme.applyTabular(tv);
+        pill.addView(tv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return pill;
     }
 
     private LinearLayout buildControlsWrap() {
         LinearLayout wrap = new LinearLayout(activity);
         wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setBackgroundColor(Theme.BG);
         wrap.setPadding(Theme.dp(activity, 16), Theme.dp(activity, 10),
                 Theme.dp(activity, 16), Theme.dp(activity, 4));
 
-        LinearLayout searchRow = new LinearLayout(activity);
-        searchRow.setOrientation(LinearLayout.HORIZONTAL);
-        searchRow.setGravity(Gravity.CENTER_VERTICAL);
-
+        // Clean full-width search bar (matches design photo!)
         FrameLayout searchBox = new FrameLayout(activity);
-        searchBox.setBackground(Theme.roundRect(activity, Theme.SURFACE, Theme.BORDER, 1f, 12f));
+        searchBox.setBackground(Theme.roundRect(activity, Theme.SURFACE, Theme.BORDER_STRONG, 1f, 12f));
 
         ImageView sIcon = new ImageView(activity);
-        sIcon.setImageDrawable(Icons.create(activity, Icons.Kind.SEARCH, Theme.TEXT_LIGHT, 16, 2.2f));
+        sIcon.setImageDrawable(Icons.create(activity, Icons.Kind.SEARCH, Theme.TEXT_LIGHT, 16, 2.0f));
         FrameLayout.LayoutParams siLp = new FrameLayout.LayoutParams(
                 Theme.dp(activity, 16), Theme.dp(activity, 16), Gravity.START | Gravity.CENTER_VERTICAL);
-        siLp.leftMargin = Theme.dp(activity, 12);
+        siLp.leftMargin = Theme.dp(activity, 13);
         searchBox.addView(sIcon, siLp);
 
         searchInput = new EditText(activity);
-        searchInput.setHint("Search party, city, or challan #...");
+        searchInput.setHint("Search parties, cities, or challan no...");
         searchInput.setHintTextColor(Theme.TEXT_LIGHT);
         searchInput.setTextColor(Theme.TEXT);
-        searchInput.setTextSize(14f);
+        searchInput.setTextSize(13.8f);
         searchInput.setSingleLine(true);
         searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         searchInput.setBackground(null);
-        searchInput.setPadding(Theme.dp(activity, 36), Theme.dp(activity, 10),
+        searchInput.setPadding(Theme.dp(activity, 37), Theme.dp(activity, 10),
                 Theme.dp(activity, 38), Theme.dp(activity, 10));
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -464,13 +539,13 @@ final class HeaderAndFilters {
                 ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(activity, 44)));
 
         FrameLayout clearWrap = new FrameLayout(activity);
-        clearWrap.setBackground(Theme.circle(Theme.BG, Color.TRANSPARENT, 0));
+        clearWrap.setBackground(Theme.circle(Theme.SURFACE_2, Color.TRANSPARENT, 0));
         clearWrap.setClickable(true);
         clearWrap.setContentDescription("Clear search");
         ImageView xIcon = new ImageView(activity);
-        xIcon.setImageDrawable(Icons.create(activity, Icons.Kind.CLOSE, Theme.TEXT_MUTED, 12, 2.4f));
+        xIcon.setImageDrawable(Icons.create(activity, Icons.Kind.CLOSE, Theme.TEXT_MUTED, 11, 2.3f));
         clearWrap.addView(xIcon, new FrameLayout.LayoutParams(
-                Theme.dp(activity, 12), Theme.dp(activity, 12), Gravity.CENTER));
+                Theme.dp(activity, 11), Theme.dp(activity, 11), Gravity.CENTER));
         clearWrap.setOnClickListener(v -> {
             searchInput.setText("");
             host.onSearchChanged("");
@@ -479,115 +554,118 @@ final class HeaderAndFilters {
         searchClearBtn = clearWrap;
         FrameLayout.LayoutParams cwLp = new FrameLayout.LayoutParams(
                 Theme.dp(activity, 26), Theme.dp(activity, 26), Gravity.END | Gravity.CENTER_VERTICAL);
-        cwLp.rightMargin = Theme.dp(activity, 8);
+        cwLp.rightMargin = Theme.dp(activity, 9);
         searchBox.addView(clearWrap, cwLp);
 
-        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(0, Theme.dp(activity, 44), 1f);
-        sbLp.rightMargin = Theme.dp(activity, 8);
-        searchRow.addView(searchBox, sbLp);
+        wrap.addView(searchBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(activity, 44)));
 
-        sortToggleBtn = Theme.makeText(activity, "A–Z", 12f, Theme.TEXT, true);
+        // Compact All Bills filter chips
+        billsFilterScroll = new HorizontalScrollView(activity);
+        billsFilterScroll.setHorizontalScrollBarEnabled(false);
+        billsFilterRow = new LinearLayout(activity);
+        billsFilterRow.setOrientation(LinearLayout.HORIZONTAL);
+        billsFilterRow.setPadding(0, Theme.dp(activity, 10), 0, 0);
+        billsFilterScroll.addView(billsFilterRow);
+        billsFilterScroll.setVisibility(View.GONE);
+        wrap.addView(billsFilterScroll);
+
+        // Circular A–Z quick-jump strip
+        HorizontalScrollView azScroll = new HorizontalScrollView(activity);
+        azScroll.setHorizontalScrollBarEnabled(false);
+        azChipRow = new LinearLayout(activity);
+        azChipRow.setOrientation(LinearLayout.HORIZONTAL);
+        azChipRow.setGravity(Gravity.CENTER_VERTICAL);
+        azChipRow.setPadding(0, Theme.dp(activity, 11), 0, Theme.dp(activity, 4));
+        azScroll.addView(azChipRow);
+        wrap.addView(azScroll);
+
+        // Section label row: ACTIVE PARTIES (3) | Sort toggle pill
+        LinearLayout secRow = new LinearLayout(activity);
+        secRow.setOrientation(LinearLayout.HORIZONTAL);
+        secRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srLp.topMargin = Theme.dp(activity, 10);
+        srLp.bottomMargin = Theme.dp(activity, 4);
+
+        sectionLabel = Theme.makeText(activity, "ACTIVE PARTIES (0)", 11.2f, Theme.TEXT_MUTED, true);
+        sectionLabel.setLetterSpacing(0.08f);
+        Theme.applyTabular(sectionLabel);
+        secRow.addView(sectionLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        sortToggleBtn = Theme.makeText(activity, "A–Z ↕", 11.2f, Theme.TEXT_MUTED, true);
         sortToggleBtn.setGravity(Gravity.CENTER);
-        sortToggleBtn.setMinimumWidth(Theme.dp(activity, 68));
-        sortToggleBtn.setPadding(Theme.dp(activity, 11), 0, Theme.dp(activity, 11), 0);
-        sortToggleBtn.setBackground(Theme.ripple(activity, Theme.SURFACE, Theme.BORDER, 1f, 12f,
-                Color.parseColor("#180F172A")));
+        sortToggleBtn.setPadding(Theme.dp(activity, 10), Theme.dp(activity, 4),
+                Theme.dp(activity, 10), Theme.dp(activity, 4));
+        sortToggleBtn.setBackground(Theme.ripple(activity, Theme.SURFACE_2, Theme.BORDER, 1f, 99f,
+                Color.parseColor("#181E2421")));
         sortToggleBtn.setClickable(true);
         sortToggleBtn.setOnClickListener(v -> {
             Theme.hapticTap(activity);
             host.cycleSortMode();
         });
-        searchRow.addView(sortToggleBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Theme.dp(activity, 44)));
-        wrap.addView(searchRow);
+        secRow.addView(sortToggleBtn);
 
-        billsFilterScroll = new HorizontalScrollView(activity);
-        billsFilterScroll.setHorizontalScrollBarEnabled(false);
-        billsFilterRow = new LinearLayout(activity);
-        billsFilterRow.setOrientation(LinearLayout.HORIZONTAL);
-        billsFilterRow.setPadding(0, Theme.dp(activity, 9), 0, 0);
-        billsFilterScroll.addView(billsFilterRow);
-        billsFilterScroll.setVisibility(View.GONE);
-        wrap.addView(billsFilterScroll);
-
-        HorizontalScrollView azScroll = new HorizontalScrollView(activity);
-        azScroll.setHorizontalScrollBarEnabled(false);
-        azChipRow = new LinearLayout(activity);
-        azChipRow.setOrientation(LinearLayout.HORIZONTAL);
-        azChipRow.setPadding(0, Theme.dp(activity, 8), 0, Theme.dp(activity, 4));
-        azScroll.addView(azChipRow);
-        wrap.addView(azScroll);
+        wrap.addView(secRow, srLp);
         return wrap;
     }
 
     private LinearLayout buildBanners() {
         LinearLayout wrap = new LinearLayout(activity);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(Theme.dp(activity, 16), Theme.dp(activity, 4),
+        wrap.setBackgroundColor(Theme.BG);
+        wrap.setPadding(Theme.dp(activity, 16), Theme.dp(activity, 2),
                 Theme.dp(activity, 16), Theme.dp(activity, 2));
 
-        demoBanner = makeBanner(Theme.INFO_BG, Theme.INFO_BORDER, Theme.INFO_TEXT,
-                "Loaded sample parties so you can test.", "Start Fresh",
-                v -> host.confirmClearDemo());
-        demoBanner.setVisibility(View.GONE);
-        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dLp.bottomMargin = Theme.dp(activity, 6);
-        wrap.addView(demoBanner, dLp);
+        demoBanner = new LinearLayout(activity);
+        demoBanner.setOrientation(LinearLayout.HORIZONTAL);
+        demoBanner.setGravity(Gravity.CENTER_VERTICAL);
+        demoBanner.setBackground(Theme.roundRect(activity, Theme.INFO_BG, Theme.INFO_BORDER, 1f, 11f));
+        demoBanner.setPadding(Theme.dp(activity, 12), Theme.dp(activity, 7),
+                Theme.dp(activity, 10), Theme.dp(activity, 7));
 
-        paperBanner = makeBanner(Theme.WARN_BG, Theme.WARN_BORDER, Theme.WARN_TEXT,
-                "Settled slips waiting to be torn/ticked.", "Check",
-                v -> host.openPaperQueue());
-        paperBannerText = (TextView) paperBanner.getChildAt(0);
-        paperBanner.setVisibility(View.GONE);
-        wrap.addView(paperBanner);
-        return wrap;
-    }
+        demoBanner.addView(Theme.makeText(activity, "Sample data active for preview.", 12f, Theme.INFO_TEXT, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-    private LinearLayout makeBanner(
-            int bg, int border, int textColor, String text, String btnLbl, View.OnClickListener onBtn) {
-        LinearLayout b = new LinearLayout(activity);
-        b.setOrientation(LinearLayout.HORIZONTAL);
-        b.setGravity(Gravity.CENTER_VERTICAL);
-        b.setBackground(Theme.roundRect(activity, bg, border, 1f, 12f));
-        b.setPadding(Theme.dp(activity, 12), Theme.dp(activity, 8),
-                Theme.dp(activity, 10), Theme.dp(activity, 8));
-
-        TextView tv = Theme.makeText(activity, text, 12.2f, textColor, false);
-        b.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView btn = Theme.makeSmallButton(activity, btnLbl, Theme.PRIMARY, Color.WHITE, Color.TRANSPARENT);
-        btn.setMinHeight(Theme.dp(activity, 30));
-        btn.setTextSize(11.5f);
-        btn.setOnClickListener(onBtn);
+        TextView clearBtn = Theme.makeSmallButton(activity, "Clear", Theme.PRIMARY, Color.WHITE, Color.TRANSPARENT);
+        clearBtn.setMinHeight(Theme.dp(activity, 28));
+        clearBtn.setTextSize(11.2f);
+        clearBtn.setOnClickListener(v -> host.confirmClearDemo());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blp.leftMargin = Theme.dp(activity, 8);
-        b.addView(btn, blp);
-        return b;
+        demoBanner.addView(clearBtn, blp);
+
+        demoBanner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.bottomMargin = Theme.dp(activity, 4);
+        wrap.addView(demoBanner, dLp);
+        return wrap;
     }
 
     private void renderBillsFilterChips(Models.Summary sum, String typeFilter, boolean overdueOnly) {
         billsFilterRow.removeAllViews();
         billsFilterRow.addView(makeTypeFilterChip("All " + sum.billCount,
-                LedgerEngine.FILTER_ALL, Theme.PRIMARY, typeFilter));
+                LedgerEngine.FILTER_ALL, Theme.INK_DARK, typeFilter));
         billsFilterRow.addView(makeTypeFilterChip("Cash " + FormatUtils.formatINR(sum.totalCash),
                 LedgerEngine.FILTER_CASH, Theme.CASH, typeFilter));
         billsFilterRow.addView(makeTypeFilterChip("GST " + FormatUtils.formatINR(sum.totalGst),
                 LedgerEngine.FILTER_GST, Theme.GST, typeFilter));
         if (sum.overdueCount > 0) {
             TextView ov = Theme.makeText(activity,
-                    (overdueOnly ? "✕ " : "") + "Overdue " + sum.overdueCount, 12f,
+                    (overdueOnly ? "✕ " : "") + "Overdue " + sum.overdueCount, 11.8f,
                     overdueOnly ? Color.WHITE : Theme.DANGER, true);
             Theme.applyTabular(ov);
             ov.setGravity(Gravity.CENTER);
             ov.setPadding(Theme.dp(activity, 12), Theme.dp(activity, 6),
                     Theme.dp(activity, 12), Theme.dp(activity, 6));
-            ov.setMinimumHeight(Theme.dp(activity, 34));
+            ov.setMinimumHeight(Theme.dp(activity, 33));
             ov.setBackground(Theme.ripple(activity,
                     overdueOnly ? Theme.DANGER : Theme.DANGER_BG,
                     overdueOnly ? Theme.DANGER : Theme.DANGER_BORDER,
-                    1f, 99f, Color.parseColor("#18DC2626")));
+                    1f, 99f, Color.parseColor("#18C44D36")));
             ov.setClickable(true);
             ov.setOnClickListener(v -> {
                 Theme.hapticTap(activity);
@@ -599,16 +677,16 @@ final class HeaderAndFilters {
 
     private View makeTypeFilterChip(String label, final String key, int activeBg, String currentFilter) {
         boolean active = key.equals(currentFilter);
-        TextView chip = Theme.makeText(activity, label, 12f, active ? Color.WHITE : Theme.TEXT, true);
+        TextView chip = Theme.makeText(activity, label, 11.8f, active ? Color.WHITE : Theme.TEXT, true);
         Theme.applyTabular(chip);
         chip.setGravity(Gravity.CENTER);
         chip.setPadding(Theme.dp(activity, 12), Theme.dp(activity, 6),
                 Theme.dp(activity, 12), Theme.dp(activity, 6));
-        chip.setMinimumHeight(Theme.dp(activity, 34));
+        chip.setMinimumHeight(Theme.dp(activity, 33));
         chip.setBackground(Theme.ripple(activity,
                 active ? activeBg : Theme.SURFACE,
-                active ? activeBg : Theme.BORDER,
-                1f, 99f, Color.parseColor("#180F172A")));
+                active ? activeBg : Theme.BORDER_STRONG,
+                1f, 99f, Color.parseColor("#181E2421")));
         chip.setClickable(true);
         chip.setOnClickListener(v -> {
             Theme.hapticTap(activity);
@@ -617,37 +695,6 @@ final class HeaderAndFilters {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = Theme.dp(activity, 7);
-        chip.setLayoutParams(lp);
-        return chip;
-    }
-
-    private View makeAzChip(String label, int count, final String key, String activeLetter) {
-        boolean active = key.equals(activeLetter);
-        LinearLayout chip = new LinearLayout(activity);
-        chip.setOrientation(LinearLayout.HORIZONTAL);
-        chip.setGravity(Gravity.CENTER);
-        chip.setBackground(Theme.ripple(activity,
-                active ? Theme.PRIMARY : Theme.SURFACE,
-                active ? Theme.PRIMARY : Theme.BORDER,
-                1f, 99f, Color.parseColor("#180F172A")));
-        chip.setPadding(Theme.dp(activity, 11), Theme.dp(activity, 6),
-                Theme.dp(activity, 11), Theme.dp(activity, 6));
-        chip.setMinimumHeight(Theme.dp(activity, 32));
-        chip.setClickable(true);
-        chip.setOnClickListener(v -> {
-            Theme.hapticTap(activity);
-            host.setLetterFilterAndRender(key);
-        });
-
-        chip.addView(Theme.makeText(activity, label, 12f, active ? Color.WHITE : Theme.TEXT, true));
-        TextView c = Theme.makeText(activity, " " + count, 10.5f,
-                active ? Color.parseColor("#CBD5E1") : Theme.TEXT_LIGHT, true);
-        Theme.applyTabular(c);
-        chip.addView(c);
-
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = Theme.dp(activity, 6);
         chip.setLayoutParams(lp);
         return chip;
     }

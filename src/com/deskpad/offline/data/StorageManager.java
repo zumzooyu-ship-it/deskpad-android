@@ -74,9 +74,14 @@ public final class StorageManager {
 
     public synchronized Models.AppState loadState() {
         if (!stateFile.exists()) {
-            Models.AppState demo = createDemoState();
-            saveState(demo);
-            return demo;
+            // Ship 100% blank on fresh installs — sample data is strictly opt-in!
+            Models.AppState fresh = new Models.AppState();
+            fresh.isDemo = false;
+            fresh.flagSecure = true;
+            fresh.autoLock = true;
+            fresh.defaultDocMode = true;
+            saveState(fresh);
+            return fresh;
         }
         try (FileInputStream fis = new FileInputStream(stateFile)) {
             byte[] data = PhotoProcessor.readAllBytes(fis);
@@ -101,10 +106,10 @@ public final class StorageManager {
         }
     }
 
-    public synchronized void saveState(Models.AppState state) {
-        if (state == null) return;
-        LedgerEngine.purgeExpiredBin(state, System.currentTimeMillis());
-        String json = SnapshotCodec.encodeState(state);
+    public synchronized void saveState(Models.AppState snapshot) {
+        if (snapshot == null) return;
+        // Strictly read-only on snapshot: callers pass state.snapshotCopy() after purging on UI thread.
+        String json = SnapshotCodec.encodeState(snapshot);
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         File tmp = new File(appContext.getFilesDir(), STATE_FILE + ".tmp");
         try (FileOutputStream fos = new FileOutputStream(tmp)) {
@@ -233,46 +238,54 @@ public final class StorageManager {
 
         Models.Bill b1 = makeDemoBill("b_1", "Akif Traders", "Panvel", "515", -9, 11300, 0, Models.TYPE_CASH,
                 "16-55-100 Blue, 6 bundles", now - 9 * day);
-        b1.photoFile = savePhotoBytes(PhotoProcessor.renderSampleSlipJpeg("515", "Akif Traders", "Panvel",
-                FormatUtils.formatDateShort(b1.date),
-                new String[][]{
-                        {"16-55-100 Blue", "3 bg", "5,120"},
-                        {"16-50-100 White", "2 bg", "3,410"},
-                        {"Poly Twine Roll", "2 bg", "2,770"}
-                }, 11300, 0), "demo_515");
+        try {
+            b1.photoFile = savePhotoBytes(PhotoProcessor.renderSampleSlipJpeg("515", "Akif Traders", "Panvel",
+                    FormatUtils.formatDateShort(b1.date),
+                    new String[][]{
+                            {"16-55-100 Blue", "3 bg", "5,120"},
+                            {"16-50-100 White", "2 bg", "3,410"},
+                            {"Poly Twine Roll", "2 bg", "2,770"}
+                    }, 11300, 0), "demo_515");
+        } catch (Throwable ignored) {}
 
         Models.Bill b2 = makeDemoBill("b_2", "Akif Traders", "Panvel", "548", -3, 18500, 0, Models.TYPE_GST,
                 "GST Inv #G-204", now - 3 * day);
 
         Models.Bill b3 = makeDemoBill("b_3", "Azam General", "Jaipur", "32", -32, 33730, 26000, Models.TYPE_CASH,
                 "Part cash received", now - 32 * day);
-        b3.photoFile = savePhotoBytes(PhotoProcessor.renderSampleSlipJpeg("32", "Azam General", "Jaipur",
-                FormatUtils.formatDateShort(b3.date),
-                new String[][]{
-                        {"20-70-75 Blue", "20 kg", "10,200"},
-                        {"16-45-100 Blue", "10 kg", "6,360"},
-                        {"23-62-100 Mixed", "20 kg", "17,170"}
-                }, 33730, 26000), "demo_32");
+        try {
+            b3.photoFile = savePhotoBytes(PhotoProcessor.renderSampleSlipJpeg("32", "Azam General", "Jaipur",
+                    FormatUtils.formatDateShort(b3.date),
+                    new String[][]{
+                            {"20-70-75 Blue", "20 kg", "10,200"},
+                            {"16-45-100 Blue", "10 kg", "6,360"},
+                            {"23-62-100 Mixed", "20 kg", "17,170"}
+                    }, 33730, 26000), "demo_32");
+        } catch (Throwable ignored) {}
 
         Models.Bill b4 = makeDemoBill("b_4", "Abhishek Hardware", "Bhavnagar", "005", -44, 69100, 15000, Models.TYPE_CASH,
                 "16-114-121 Double Blue", now - 44 * day);
-        b4.photoFile = savePhotoBytes(PhotoProcessor.renderSampleSlipJpeg("005", "Abhishek Hardware", "Bhavnagar",
-                FormatUtils.formatDateShort(b4.date),
-                new String[][]{
-                        {"16-114-121 Dbl", "24 kg", "22,400"},
-                        {"23-120-123 Blue", "31 kg", "31,310"},
-                        {"8-30-100 Packing", "15 kg", "15,390"}
-                }, 69100, 15000), "demo_005");
+        try {
+            b4.photoFile = savePhotoBytes(PhotoProcessor.renderSampleSlipJpeg("005", "Abhishek Hardware", "Bhavnagar",
+                    FormatUtils.formatDateShort(b4.date),
+                    new String[][]{
+                            {"16-114-121 Dbl", "24 kg", "22,400"},
+                            {"23-120-123 Blue", "31 kg", "31,310"},
+                            {"8-30-100 Packing", "15 kg", "15,390"}
+                    }, 69100, 15000), "demo_005");
+        } catch (Throwable ignored) {}
 
         Models.Bill b5 = makeDemoBill("b_5", "Ezzy Traders", "Padra", "851", -9, 28505, 0, Models.TYPE_CASH,
                 "Poly twine 35 kg", now - 9 * day);
-        b5.photoFile = savePhotoBytes(PhotoProcessor.renderSampleSlipJpeg("851", "Ezzy Traders", "Padra",
-                FormatUtils.formatDateShort(b5.date),
-                new String[][]{
-                        {"22-114-80 Grey", "10 kg", "5,150"},
-                        {"11-35-10 Roll", "10 kg", "11,750"},
-                        {"Poly Twine 35", "15 kg", "11,605"}
-                }, 28505, 0), "demo_851");
+        try {
+            b5.photoFile = savePhotoBytes(PhotoProcessor.renderSampleSlipJpeg("851", "Ezzy Traders", "Padra",
+                    FormatUtils.formatDateShort(b5.date),
+                    new String[][]{
+                            {"22-114-80 Grey", "10 kg", "5,150"},
+                            {"11-35-10 Roll", "10 kg", "11,750"},
+                            {"Poly Twine 35", "15 kg", "11,605"}
+                    }, 28505, 0), "demo_851");
+        } catch (Throwable ignored) {}
 
         Models.Bill b6 = makeDemoBill("b_6", "Patel Agencies", "Jamnagar", "519", -12, 62750, 0, Models.TYPE_GST,
                 "Monthly GST dispatch", now - 12 * day);

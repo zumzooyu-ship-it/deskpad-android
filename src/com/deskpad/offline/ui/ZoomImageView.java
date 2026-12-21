@@ -103,7 +103,7 @@ public final class ZoomImageView extends ImageView {
     }
 
     private void applyScaleFactor(float factor, float pivotX, float pivotY) {
-        if (bmpW <= 0 || bmpH <= 0) return;
+        if (bmpW <= 0 || bmpH <= 0 || Float.isNaN(factor) || Float.isInfinite(factor) || factor <= 0f) return;
         float target = Math.max(MIN_SCALE, Math.min(MAX_SCALE, userScale * factor));
         float actualFactor = target / userScale;
         userScale = target;

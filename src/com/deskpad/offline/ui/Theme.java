@@ -17,46 +17,52 @@ import android.view.View;
 import android.widget.TextView;
 
 /**
- * Unified design system matching ChallanDesk's crisp Slate + Emerald + Indigo palette.
+ * Warm Paper Ledger design system inspired by traditional duplicate challan books.
+ * Forest green + ink charcoal + cream paper + terracotta/sand/sage aging pills.
  */
 public final class Theme {
     private Theme() {}
 
-    public static final int BG = Color.parseColor("#F4F6F9");
-    public static final int SURFACE = Color.parseColor("#FFFFFF");
-    public static final int SURFACE_2 = Color.parseColor("#F8FAFC");
-    public static final int BORDER = Color.parseColor("#E2E8F0");
-    public static final int BORDER_STRONG = Color.parseColor("#CBD5E1");
+    public static final int BG = Color.parseColor("#F7F5EE");
+    public static final int SURFACE = Color.parseColor("#FCFBF7");
+    public static final int SURFACE_2 = Color.parseColor("#EFECE3");
+    public static final int BORDER = Color.parseColor("#DFDDD3");
+    public static final int BORDER_STRONG = Color.parseColor("#C9C5B7");
 
-    public static final int TEXT = Color.parseColor("#0F172A");
-    public static final int TEXT_MUTED = Color.parseColor("#64748B");
-    public static final int TEXT_LIGHT = Color.parseColor("#94A3B8");
+    public static final int TEXT = Color.parseColor("#1E2421");
+    public static final int TEXT_MUTED = Color.parseColor("#646A64");
+    public static final int TEXT_LIGHT = Color.parseColor("#8E928A");
 
-    public static final int PRIMARY = Color.parseColor("#0F172A");
-    public static final int PRIMARY_2 = Color.parseColor("#1E293B");
+    public static final int PRIMARY = Color.parseColor("#143B2C");
+    public static final int PRIMARY_2 = Color.parseColor("#1D4F3C");
+    public static final int INK_DARK = Color.parseColor("#1E2421");
 
-    public static final int CASH = Color.parseColor("#059669");
-    public static final int CASH_BRIGHT = Color.parseColor("#10B981");
-    public static final int CASH_BG = Color.parseColor("#ECFDF5");
-    public static final int CASH_BORDER = Color.parseColor("#A7F3D0");
+    public static final int CASH = Color.parseColor("#143B2C");
+    public static final int CASH_BRIGHT = Color.parseColor("#5CA886");
+    public static final int CASH_BG = Color.parseColor("#E4EDE8");
+    public static final int CASH_BORDER = Color.parseColor("#BED2C6");
 
-    public static final int GST = Color.parseColor("#4F46E5");
-    public static final int GST_BRIGHT = Color.parseColor("#818CF8");
-    public static final int GST_BG = Color.parseColor("#EEF2FF");
-    public static final int GST_BORDER = Color.parseColor("#C7D2FE");
+    public static final int GST = Color.parseColor("#243B53");
+    public static final int GST_BRIGHT = Color.parseColor("#627D98");
+    public static final int GST_BG = Color.parseColor("#E5ECF2");
+    public static final int GST_BORDER = Color.parseColor("#C0CFD9");
 
-    public static final int WARN = Color.parseColor("#D97706");
-    public static final int WARN_TEXT = Color.parseColor("#92400E");
-    public static final int WARN_BG = Color.parseColor("#FFFBEB");
-    public static final int WARN_BORDER = Color.parseColor("#FDE68A");
+    public static final int WARN = Color.parseColor("#7A5410");
+    public static final int WARN_TEXT = Color.parseColor("#5C4312");
+    public static final int WARN_BG = Color.parseColor("#EBDAB6");
+    public static final int WARN_BORDER = Color.parseColor("#DEC798");
 
-    public static final int DANGER = Color.parseColor("#DC2626");
-    public static final int DANGER_BG = Color.parseColor("#FEF2F2");
-    public static final int DANGER_BORDER = Color.parseColor("#FECACA");
+    public static final int SAGE_TEXT = Color.parseColor("#2B4B2F");
+    public static final int SAGE_BG = Color.parseColor("#DAE6D9");
+    public static final int SAGE_BORDER = Color.parseColor("#C2D5C0");
 
-    public static final int INFO_TEXT = Color.parseColor("#1E40AF");
-    public static final int INFO_BG = Color.parseColor("#EFF6FF");
-    public static final int INFO_BORDER = Color.parseColor("#BFDBFE");
+    public static final int DANGER = Color.parseColor("#C44D36");
+    public static final int DANGER_BG = Color.parseColor("#F9E9E5");
+    public static final int DANGER_BORDER = Color.parseColor("#E5BDB3");
+
+    public static final int INFO_TEXT = Color.parseColor("#5C4312");
+    public static final int INFO_BG = Color.parseColor("#F4ECE0");
+    public static final int INFO_BORDER = Color.parseColor("#E1D3BD");
 
     public static int dp(Context ctx, float dp) {
         return Math.round(dp * ctx.getResources().getDisplayMetrics().density);
@@ -111,7 +117,7 @@ public final class Theme {
     }
 
     public static Drawable cardRipple(Context ctx) {
-        return ripple(ctx, SURFACE, BORDER, 1f, 16f, Color.parseColor("#180F172A"));
+        return ripple(ctx, SURFACE, BORDER, 1f, 14f, Color.parseColor("#141E2421"));
     }
 
     public static TextView makeText(Context ctx, String text, float sizeSp, int color, boolean bold) {
@@ -126,8 +132,8 @@ public final class Theme {
     public static TextView makeBadge(Context ctx, String text, int textColor, int bgColor, int borderColor, boolean tabular) {
         TextView tv = makeText(ctx, text, 11f, textColor, true);
         if (tabular) applyTabular(tv);
-        tv.setPadding(dp(ctx, 7), dp(ctx, 2.5f), dp(ctx, 7), dp(ctx, 2.5f));
-        tv.setBackground(roundRect(ctx, bgColor, borderColor, 1f, 6f));
+        tv.setPadding(dp(ctx, 8), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3));
+        tv.setBackground(roundRect(ctx, bgColor, borderColor, borderColor == Color.TRANSPARENT ? 0f : 1f, 7f));
         tv.setSingleLine(true);
         return tv;
     }

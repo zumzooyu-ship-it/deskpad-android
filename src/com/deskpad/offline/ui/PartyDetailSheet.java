@@ -17,8 +17,9 @@ import com.deskpad.offline.model.Models;
 import java.util.List;
 
 /**
- * Party Detail bottom sheet (summary, Cash/GST breakdown, FIFO bills list,
- * direct Receive Payment & Add Challan buttons) plus Rename Party / City modal.
+ * Warm Paper Ledger Party Detail bottom sheet with smooth swipe-down-to-close gesture.
+ * Shows party pending balance, Cash/GST breakdown, FIFO bills list (tap card for details/edit,
+ * single Settle button per card), Rename Party/City, Receive Payment, and Add Challan.
  */
 final class PartyDetailSheet {
     private PartyDetailSheet() {}
@@ -26,7 +27,7 @@ final class PartyDetailSheet {
     static void show(final Activity activity, final MainActivity host, final String partyKey) {
         final Models.AppState state = host.getAppState();
         host.setOpenPartyKey(partyKey);
-        final LinearLayout root = Sheets.makeSheetContainer(activity);
+        final Sheets.SwipeDismissLayout root = Sheets.makeSheetContainer(activity);
         final Dialog d = Sheets.createBottomSheet(activity, root, state.flagSecure);
 
         final Runnable buildBody = new Runnable() {
@@ -35,7 +36,7 @@ final class PartyDetailSheet {
                 String currentKey = host.getOpenPartyKey();
                 List<Models.Bill> bills = LedgerEngine.getPartyBillsFifo(state, currentKey, null);
                 if (bills.isEmpty()) {
-                    if (d.isShowing()) d.dismiss();
+                    Sheets.safeDismiss(d);
                     host.setOpenPartyKey(null);
                     return;
                 }
@@ -53,13 +54,14 @@ final class PartyDetailSheet {
                 editPartyBtn.setContentDescription("Rename Party or City");
                 editPartyBtn.setOnClickListener(v -> showRenameModal(activity, host, currentKey, pName, pCity));
 
-                root.addView(Sheets.makeHeader(
+                LinearLayout header = Sheets.makeHeader(
                         activity,
                         pName,
                         pCity.isEmpty() ? "No city" : pCity,
-                        v -> d.dismiss(),
+                        v -> Sheets.safeDismiss(d),
                         editPartyBtn
-                ));
+                );
+                root.addView(header);
 
                 int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.78f);
                 Sheets.MaxHeightScrollView scroll = new Sheets.MaxHeightScrollView(activity, maxH);
@@ -68,49 +70,44 @@ final class PartyDetailSheet {
                 body.setPadding(Theme.dp(activity, 16), Theme.dp(activity, 14),
                         Theme.dp(activity, 16), Theme.dp(activity, 24));
 
-                // Summary card
+                // Warm paper summary card
                 LinearLayout hero = new LinearLayout(activity);
                 hero.setOrientation(LinearLayout.VERTICAL);
-                hero.setBackground(Theme.heroGradient(activity, 15));
+                hero.setBackground(Theme.roundRect(activity, Theme.SURFACE_2, Theme.BORDER, 1f, 15f));
                 hero.setPadding(Theme.dp(activity, 15), Theme.dp(activity, 13),
                         Theme.dp(activity, 15), Theme.dp(activity, 13));
 
-                LinearLayout hTop = new LinearLayout(activity);
-                hTop.setOrientation(LinearLayout.HORIZONTAL);
-                LinearLayout hL = new LinearLayout(activity);
-                hL.setOrientation(LinearLayout.VERTICAL);
-                hL.addView(Theme.makeText(activity, "Party Pending Balance", 12f, Theme.TEXT_LIGHT, false));
-                TextView totTv = Theme.makeText(activity, FormatUtils.formatINR(total), 25f, Color.WHITE, true);
+                TextView lbl = Theme.makeText(activity, "PARTY PENDING BALANCE", 10.5f, Theme.TEXT_MUTED, true);
+                lbl.setLetterSpacing(0.08f);
+                hero.addView(lbl);
+
+                FitTextView totTv = new FitTextView(activity, 27f, 17f);
+                totTv.setText(FormatUtils.formatINR(total));
+                totTv.setTextColor(Theme.TEXT);
+                totTv.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
                 Theme.applyTabular(totTv);
-                hL.addView(totTv);
-                hTop.addView(hL, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                tLp.topMargin = Theme.dp(activity, 2);
+                hero.addView(totTv, tLp);
 
-                TextView cnt = Theme.makeText(activity,
-                        bills.size() + (bills.size() == 1 ? " challan" : " challans"),
-                        12f, Color.parseColor("#E2E8F0"), true);
-                Theme.applyTabular(cnt);
-                cnt.setBackground(Theme.roundRect(activity, Color.parseColor("#1FFFFFFF"), Color.TRANSPARENT, 0, 99f));
-                cnt.setPadding(Theme.dp(activity, 10), Theme.dp(activity, 4),
-                        Theme.dp(activity, 10), Theme.dp(activity, 4));
-                hTop.addView(cnt);
-                hero.addView(hTop);
+                BillCardBuilder.FlowBadges split = new BillCardBuilder.FlowBadges(activity);
+                if (cash > 0.004) {
+                    split.add(Theme.makeBadge(activity, "Cash • " + FormatUtils.formatINR(cash),
+                            Color.WHITE, Theme.CASH, Color.TRANSPARENT, true));
+                }
+                if (gst > 0.004) {
+                    split.add(Theme.makeBadge(activity, "GST • " + FormatUtils.formatINR(gst),
+                            Color.WHITE, Theme.GST, Color.TRANSPARENT, true));
+                }
+                TextView cnt = Theme.makeBadge(activity,
+                        bills.size() + (bills.size() == 1 ? " Challan" : " Challans"),
+                        Theme.TEXT_MUTED, Theme.SURFACE, Theme.BORDER, true);
+                split.add(cnt);
 
-                LinearLayout split = new LinearLayout(activity);
-                split.setOrientation(LinearLayout.HORIZONTAL);
-                TextView cTxt = Theme.makeText(activity, "● Cash: " + FormatUtils.formatINR(cash),
-                        12.5f, Color.parseColor("#A7F3D0"), true);
-                Theme.applyTabular(cTxt);
-                TextView gTxt = Theme.makeText(activity, "● GST: " + FormatUtils.formatINR(gst),
-                        12.5f, Color.parseColor("#C7D2FE"), true);
-                Theme.applyTabular(gTxt);
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                clp.rightMargin = Theme.dp(activity, 16);
-                split.addView(cTxt, clp);
-                split.addView(gTxt);
                 LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                slp.topMargin = Theme.dp(activity, 10);
+                slp.topMargin = Theme.dp(activity, 9);
                 hero.addView(split, slp);
 
                 LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(
@@ -118,28 +115,29 @@ final class PartyDetailSheet {
                 heroLp.bottomMargin = Theme.dp(activity, 12);
                 body.addView(hero, heroLp);
 
-                // Action buttons
+                // Direct action buttons
                 LinearLayout actRow = new LinearLayout(activity);
                 actRow.setOrientation(LinearLayout.HORIZONTAL);
                 TextView recvBtn = Theme.makeButton(activity, "₹ Receive Payment",
-                        Theme.CASH, Color.WHITE, Color.TRANSPARENT, 44, 12);
-                recvBtn.setOnClickListener(v -> PaymentSheets.showPayment(activity, host, host.getOpenPartyKey(), null));
-                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                        Theme.PRIMARY, Color.WHITE, Color.TRANSPARENT, 44, 12);
+                recvBtn.setOnClickListener(v -> PaymentSheets.showPartyPayment(activity, host, host.getOpenPartyKey()));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f);
                 rlp.rightMargin = Theme.dp(activity, 10);
                 actRow.addView(recvBtn, rlp);
 
                 TextView addBtn = Theme.makeButton(activity, "+ Add Challan",
-                        Theme.SURFACE_2, Theme.TEXT, Theme.BORDER_STRONG, 44, 12);
+                        Theme.SURFACE, Theme.TEXT, Theme.BORDER_STRONG, 44, 12);
                 addBtn.setOnClickListener(v -> host.openChallanForm(pName, pCity, null));
                 actRow.addView(addBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
                 LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                arLp.bottomMargin = Theme.dp(activity, 12);
+                arLp.bottomMargin = Theme.dp(activity, 14);
                 body.addView(actRow, arLp);
 
-                TextView fifoLbl = Theme.makeText(activity, "Open Challans (oldest first)",
-                        12f, Theme.TEXT_MUTED, true);
+                TextView fifoLbl = Theme.makeText(activity, "OPEN CHALLANS (OLDEST FIRST)",
+                        10.5f, Theme.TEXT_MUTED, true);
+                fifoLbl.setLetterSpacing(0.08f);
                 LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 flp.bottomMargin = Theme.dp(activity, 4);
@@ -155,6 +153,7 @@ final class PartyDetailSheet {
                 scroll.addView(body);
                 root.addView(scroll, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                root.setSwipeTargets(header, scroll);
             }
         };
 
@@ -164,7 +163,7 @@ final class PartyDetailSheet {
             host.setOpenPartyKey(null);
             host.setPartyDetailHooks(null, null);
         });
-        d.show();
+        Sheets.safeShow(activity, d);
     }
 
     private static void showRenameModal(
@@ -179,7 +178,7 @@ final class PartyDetailSheet {
         final Dialog d = Sheets.createCenterModal(activity, root, state.flagSecure);
 
         root.addView(Sheets.makeHeader(activity, "Rename Party / City",
-                "Updates all open challans (merges duplicates)", v -> d.dismiss(), null));
+                "Updates all open challans (merges duplicates)", v -> Sheets.safeDismiss(d), null));
 
         LinearLayout body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -216,12 +215,12 @@ final class PartyDetailSheet {
             int updated = LedgerEngine.renameParty(state, oldKey, np, nc, System.currentTimeMillis());
             host.setOpenPartyKey(FormatUtils.partyKeyOf(np, nc));
             host.saveStateAsync();
-            d.dismiss();
+            Sheets.safeDismiss(d);
             host.renderAll();
             host.showToast("Updated " + updated + (updated == 1 ? " bill" : " bills"), null);
         });
         body.addView(saveBtn);
         root.addView(body);
-        d.show();
+        Sheets.safeShow(activity, d);
     }
 }
